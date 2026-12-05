@@ -95,6 +95,10 @@ def _choice(option: str, value: str, choices: Collection[str]) -> str:
     return normalized
 
 
+def _plan_transport(offered: str, fallback: str, *, keep_requested: bool) -> str:
+    return fallback if keep_requested or offered not in TRANSPORTS else offered
+
+
 @mcp.tool
 async def generate(
     description: str,
@@ -140,8 +144,9 @@ async def generate(
     else:
         client = _get_client(model, provider)
         server_plan = await extract_plan(description, client, transport)
-    if from_openapi or keep_transport or server_plan.transport not in TRANSPORTS:
-        server_plan.transport = transport
+    server_plan.transport = _plan_transport(
+        server_plan.transport, transport, keep_requested=bool(from_openapi) or keep_transport
+    )
 
     if language == "python":
         server_plan = apply_generation_profiles(
@@ -281,7 +286,7 @@ async def validate(server_path: str) -> dict:
 @mcp.tool
 async def plan(
     description: str,
-    transport: str = "streamable-http",
+    transport: str | None = None,
     model: str = _DEFAULT_MODEL,
     provider: str = DEFAULT_PROVIDER,
 ) -> dict:
@@ -289,8 +294,14 @@ async def plan(
 
     Returns a dict with keys: name, slug, description, tools (list), transport.
     """
+    if transport is not None:
+        transport = _choice("transport", transport, TRANSPORTS)
     client = _get_client(model, provider)
-    server_plan = await extract_plan(description, client, transport)
+    fallback = transport or "streamable-http"
+    server_plan = await extract_plan(description, client, fallback)
+    server_plan.transport = _plan_transport(
+        server_plan.transport, fallback, keep_requested=transport is not None
+    )
     return server_plan.model_dump()
 
 

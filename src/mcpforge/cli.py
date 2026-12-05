@@ -792,7 +792,10 @@ def contracts_fixtures_command(json_output: bool) -> None:
     "-t",
     default=None,
     type=click.Choice(TRANSPORTS, case_sensitive=False),
-    help="MCP transport type. Defaults to stdio for TypeScript and streamable-http for Python.",
+    help=(
+        "TypeScript requires stdio. If omitted for Python, use the provider's planned transport "
+        "or fall back to streamable-http. Python OpenAPI defaults to streamable-http."
+    ),
 )
 @click.option(
     "--dry-run",

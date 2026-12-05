@@ -1,9 +1,7 @@
 """Read-only inspection helpers for generated mcpforge servers."""
 
+import ast
 import re
-import tokenize
-from ast import literal_eval
-from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -22,28 +20,18 @@ def _match_names(pattern: str, text: str) -> list[str]:
 
 
 def _tool_name(arguments: str, function: str) -> str:
-    """Read a literal name keyword from just this decorator's argument list."""
-    depth = 0
-    argument: list[tokenize.TokenInfo] = []
+    """Read a literal positional or keyword tool name from this decorator."""
     try:
-        for token in tokenize.generate_tokens(StringIO(arguments).readline):
-            if depth == 1:
-                if token.type == tokenize.OP and token.string in {",", ")"}:
-                    match argument:
-                        case [(_, "name", *_), (_, "=", *_), (tokenize.STRING, literal, *_)]:
-                            value = literal_eval(literal)
-                            if isinstance(value, str):
-                                return value
-                    argument.clear()
-                elif token.type not in {tokenize.NL, tokenize.COMMENT}:
-                    argument.append(token)
-            if token.type == tokenize.OP:
-                if token.string in {"(", "[", "{"}:
-                    depth += 1
-                elif token.string in {")", "]", "}"}:
-                    depth -= 1
-    except (SyntaxError, tokenize.TokenError, ValueError):
-        pass
+        call = ast.parse(f"tool{arguments}", mode="eval").body
+    except (SyntaxError, ValueError):
+        return function
+    if isinstance(call, ast.Call):
+        name = next((kw.value for kw in call.keywords if kw.arg in {"name", "name_or_fn"}), None)
+        if name is None and call.args:
+            name = call.args[0]
+        # FastMCP falls back to the function's name for an empty string, as it does for no name.
+        if isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value:
+            return name.value
     return function
 
 
@@ -87,7 +75,8 @@ def inspect_server(path: Path) -> dict[str, Any]:
     """Return a read-only summary of a generated server directory."""
     root = path.resolve()
     config = read_optional_json_object(root / "config.json", validate_mcp_servers=True)
-    fastmcp_config = read_optional_json_object(root / "fastmcp.json")
+    fastmcp_path = root / "fastmcp.json"
+    fastmcp_config = read_optional_json_object(fastmcp_path)
     server_py = root / "server.py"
     server_ts = root / "src" / "server.ts"
     package_json = root / "package.json"
@@ -154,11 +143,16 @@ def inspect_server(path: Path) -> dict[str, Any]:
     env_vars = _env_vars_from_env_example(root / ".env.example") or _env_vars_from_text(code)
     readme = _read_text(root / "README.md")
     deployment = fastmcp_config.get("deployment", {})
-    has_http_config = bool(
-        isinstance(deployment, dict)
-        and deployment.get("transport") in {"http", "streamable-http", "sse"}
-        and deployment.get("path")
-    )
+    has_http_config = False
+    if isinstance(deployment, dict):
+        transport = deployment.get("transport")
+        if transport is not None and not isinstance(transport, str):
+            raise ValueError(
+                f"Invalid {fastmcp_path}: expected 'deployment.transport' to be a string or null"
+            )
+        has_http_config = bool(
+            transport in {"http", "streamable-http", "sse"} and deployment.get("path")
+        )
     has_security_notes = "## Security Notes" in readme
     has_remote_checklist = "## Remote MCP Readiness" in readme
     has_auth_boundary = bool(
