@@ -39,6 +39,7 @@ class TestHelp:
         assert "--model" in result.output
         assert DEFAULT_MODEL in result.output
         assert "--transport" in result.output
+        assert "provider's planned transport" in " ".join(result.output.split())
         assert "--dry-run" in result.output
         assert "--yes" in result.output
         assert "--auth-profile" in result.output
