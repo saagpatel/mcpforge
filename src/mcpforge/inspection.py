@@ -3,6 +3,7 @@
 import ast
 import re
 import tokenize
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,25 @@ def _tool_name(decorator: ast.expr, function: str) -> str:
     return function
 
 
+def _lookup_issues(call: ast.Call) -> Iterator[str]:
+    match call.func:
+        case ast.Name(id="getattr") | ast.Attribute(value=ast.Name(id="builtins"), attr="getattr"):
+            lookup = "getattr"
+            if len(call.args) >= 2 and not isinstance(call.args[1], ast.Constant):
+                yield f"Line {call.lineno}: getattr with a dynamic name could reference a tool"
+        case (
+            ast.Name(id="attrgetter")
+            | ast.Attribute(value=ast.Name(id="operator"), attr="attrgetter")
+        ):
+            lookup = "attrgetter"
+        case _:
+            return
+
+    for arg in call.args:
+        if isinstance(arg, ast.Constant) and arg.value in ("tool", "add_tool"):
+            yield f"Line {arg.lineno}: {arg.value!r} passed to {lookup}"
+
+
 def _python_tool_names(tree: ast.Module) -> tuple[list[str], list[str]]:
     names: set[str] = set()
     recognized: set[ast.Attribute] = set()
@@ -51,15 +71,17 @@ def _python_tool_names(tree: ast.Module) -> tuple[list[str], list[str]]:
 
     # Account for references outside the supported decorators, including nested
     # definitions, aliases and calls such as server.tool()(fn).
-    reasons = []
+    reasons: list[str] = []
     for expr in ast.walk(tree):
-        if not isinstance(expr, ast.Attribute):
+        if isinstance(expr, ast.Call):
+            reasons.extend(_lookup_issues(expr))
+        if not isinstance(expr, ast.Attribute) or not isinstance(expr.ctx, ast.Load):
             continue
         if expr.attr == "tool" and expr not in recognized:
             reasons.append(
                 f"Line {expr.lineno}: .tool outside a module or class function decorator"
             )
-        elif expr.attr == "add_tool" and isinstance(expr.ctx, ast.Load):
+        elif expr.attr == "add_tool":
             reasons.append(f"Line {expr.lineno}: dynamic .add_tool registration")
     return sorted(names), reasons
 
@@ -137,6 +159,7 @@ def inspect_server(path: Path) -> dict[str, Any]:
     if server_py.exists() or server_ts.exists():
         missing_files = [rel for rel in missing_files if rel != "server.py or src/server.ts"]
 
+    tools: list[str]
     if language == "python":
         try:
             with tokenize.open(server_py) as source:

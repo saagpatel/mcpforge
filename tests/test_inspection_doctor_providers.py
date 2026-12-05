@@ -332,6 +332,28 @@ def test_inspect_unsupported_tool_registration(tmp_path, source):
 
 
 @pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        ("getattr(mcp, 'tool')()(extra)", [3]),
+        ("getattr(mcp, 'add_tool')(extra)", [3]),
+        ("getattr(mcp, name)", [3]),
+        ("operator.attrgetter(\n    'tool', 'other', 'add_tool')(mcp)", [4, 4]),
+        ("getattr(mcp, 'other', 'tool')", [3]),
+        ("getattr(mcp, 'other')", []),
+        ("class State:\n    def reset(self):\n        self.tool = None\n        del self.tool", []),
+    ],
+)
+def test_inspect_tool_reference_occurrences(tmp_path, source, lines):
+    (tmp_path / "server.py").write_text("@mcp.tool\ndef known(): pass\n" + source)
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["known"], "count": 1}
+    assert [issue["file"] for issue in result["uncertain"]] == ["server.py"] * len(lines)
+    for issue, line in zip(result["uncertain"], lines, strict=True):
+        assert issue["reason"].startswith(f"Line {line}:")
+
+
+@pytest.mark.parametrize(
     ("min_version", "syntax"),
     [
         ((3, 12), "type Rows[T] = list[T]"),
