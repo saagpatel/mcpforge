@@ -257,6 +257,9 @@ def test_inspect_safeforge_tool():
 @pytest.mark.parametrize(
     ("arguments", "expected"),
     [
+        ('"alias"', "alias"),
+        ("\n    'alias',\n    tags={'public'},\n", "alias"),
+        ('"prefix" + suffix', "internal"),
         ('name="alias"', "alias"),
         ("\n    tags={'public'},\n    name='alias',\n", "alias"),
         ("", "internal"),
@@ -303,6 +306,17 @@ def test_inspect_does_not_apply_mcpservers_check_to_fastmcp_json(tmp_path):
     (tmp_path / "server.py").write_text("@mcp.tool\ndef tool(): pass\n")
 
     assert inspect_server(tmp_path)["tools"] == {"names": ["tool"], "count": 1}
+
+
+@pytest.mark.parametrize("transport", [[], {}, None, 42])
+def test_inspect_rejects_non_string_deployment_transport_with_config_path(tmp_path, transport):
+    config_path = tmp_path / "fastmcp.json"
+    config_path.write_text(json.dumps({"deployment": {"transport": transport}}))
+
+    with pytest.raises(ValueError) as exc_info:
+        inspect_server(tmp_path)
+    assert str(config_path) in str(exc_info.value)
+    assert "deployment.transport" in str(exc_info.value)
 
 
 def test_inspect_rejects_non_object_mcp_servers_with_config_path(tmp_path):
