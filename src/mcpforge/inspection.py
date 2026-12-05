@@ -26,10 +26,11 @@ def _tool_name(arguments: str, function: str) -> str:
     except (SyntaxError, ValueError):
         return function
     if isinstance(call, ast.Call):
-        name = next((kw.value for kw in call.keywords if kw.arg == "name"), None)
+        name = next((kw.value for kw in call.keywords if kw.arg in {"name", "name_or_fn"}), None)
         if name is None and call.args:
             name = call.args[0]
-        if isinstance(name, ast.Constant) and isinstance(name.value, str):
+        # FastMCP falls back to the function's name for an empty string, as it does for no name.
+        if isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value:
             return name.value
     return function
 
