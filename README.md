@@ -217,6 +217,19 @@ It covers prepared startup and credential-free checks, continuing an authorized
 existing PR, and the tested GitHub connector fallback when configured Git transport
 is blocked, with remote history and tested contents verified before delivery.
 
+### Inspecting Python tools
+
+`mcpforge inspect` lists tool decorators on module and class functions. Each other
+Python name token spelled `tool` or `add_tool`, or string literal with exactly
+either value, produces an `uncertain` entry with its file and line. When the source
+parses, inspection also excludes the attribute being assigned or deleted in targets
+such as `self.tool = None` and `del obj.tool`. An entry can refer to an ordinary
+variable or string. Lookups built without either token, such as
+`getattr(mcp, "to" + "ol")`, are outside the inspection scope.
+
+If the host Python cannot parse the file, inspection reports the syntax error and
+still lists recognizable standalone `@mcp.tool` declarations using a regex fallback.
+
 ## Tech Stack
 
 | Layer | Technology |

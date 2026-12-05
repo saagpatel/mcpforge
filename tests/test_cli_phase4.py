@@ -171,7 +171,7 @@ class TestInspectAndDoctorCommands:
         result = runner.invoke(cli, ["inspect", str(tmp_path), "--json"])
         assert result.exit_code == 0
         payload = json.loads(result.output)
-        assert payload["tools"] == {"names": [], "count": 0}
+        assert payload["tools"] == {"names": ["ping"], "count": 1}
         (issue,) = payload["uncertain"]
         assert issue["file"] == "server.py"
         assert "syntax" in issue["reason"].lower()

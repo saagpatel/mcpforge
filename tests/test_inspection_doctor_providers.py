@@ -336,11 +336,17 @@ def test_inspect_unsupported_tool_registration(tmp_path, source):
     [
         ("getattr(mcp, 'tool')()(extra)", [3]),
         ("getattr(mcp, 'add_tool')(extra)", [3]),
-        ("getattr(mcp, name)", [3]),
+        ("from operator import attrgetter as pick\npick('tool')(mcp)()(extra)", [4]),
+        ("getattr(*(mcp, 'tool'))()(extra)", [3]),
+        ("getattr(mcp, name)", []),
+        ("getattr(mcp, 'to' + 'ol')", []),
+        ("tool = r'''add_tool''', u't\\x6fol', b'tool'  # tool", [3, 3, 3]),
+        ("é.tool = é.tool", [3]),
         ("operator.attrgetter(\n    'tool', 'other', 'add_tool')(mcp)", [4, 4]),
         ("getattr(mcp, 'other', 'tool')", [3]),
         ("getattr(mcp, 'other')", []),
-        ("class State:\n    def reset(self):\n        self.tool = None\n        del self.tool", []),
+        ("class State:\n    def reset(self):\n        self.tool = None\n        del obj.tool", []),
+        ("", []),
     ],
 )
 def test_inspect_tool_reference_occurrences(tmp_path, source, lines):
@@ -364,13 +370,27 @@ def test_inspect_tool_reference_occurrences(tmp_path, source, lines):
 def test_inspect_tool_with_newer_python_syntax(tmp_path, min_version, syntax):
     (tmp_path / "server.py").write_text(f"{syntax}\n@mcp.tool()\nasync def rows(): pass\n")
     result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["rows"], "count": 1}
     if sys.version_info >= min_version:
-        assert result["tools"] == {"names": ["rows"], "count": 1}
         assert result["uncertain"] == []
     else:
-        assert result["tools"] == {"names": [], "count": 0}
-        assert result["uncertain"][0]["file"] == "server.py"
-        assert "syntax" in result["uncertain"][0]["reason"].lower()
+        (issue,) = result["uncertain"]
+        assert issue["file"] == "server.py"
+        assert "syntax" in issue["reason"].lower()
+
+
+def test_inspect_token_warnings_after_parse_failure(tmp_path):
+    (tmp_path / "server.py").write_text(
+        "invalid =\n@mcp.tool(name='public')\ndef internal(): pass\n"
+        "register = 'add_tool'\nobj.tool = None\n"
+    )
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["public"], "count": 1}
+    syntax, literal, target = result["uncertain"]
+    assert "Syntax error on line 1" in syntax["reason"]
+    assert literal["reason"].startswith("Line 4:")
+    assert target["reason"].startswith("Line 5:")
 
 
 def test_inspect_utf8_bom_server(tmp_path):
