@@ -1,9 +1,7 @@
 """Read-only inspection helpers for generated mcpforge servers."""
 
+import ast
 import re
-import tokenize
-from ast import literal_eval
-from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -23,31 +21,16 @@ def _match_names(pattern: str, text: str) -> list[str]:
 
 def _tool_name(arguments: str, function: str) -> str:
     """Read a literal positional or keyword tool name from this decorator."""
-    depth = 0
-    argument: list[tokenize.TokenInfo] = []
     try:
-        for token in tokenize.generate_tokens(StringIO(arguments).readline):
-            if depth == 1:
-                if token.type == tokenize.OP and token.string in {",", ")"}:
-                    match argument:
-                        case [(tokenize.STRING, literal, *_)] | [
-                            (_, "name", *_),
-                            (_, "=", *_),
-                            (tokenize.STRING, literal, *_),
-                        ]:
-                            value = literal_eval(literal)
-                            if isinstance(value, str):
-                                return value
-                    argument.clear()
-                elif token.type not in {tokenize.NL, tokenize.COMMENT}:
-                    argument.append(token)
-            if token.type == tokenize.OP:
-                if token.string in {"(", "[", "{"}:
-                    depth += 1
-                elif token.string in {")", "]", "}"}:
-                    depth -= 1
-    except (SyntaxError, tokenize.TokenError, ValueError):
-        pass
+        call = ast.parse(f"tool{arguments}", mode="eval").body
+    except (SyntaxError, ValueError):
+        return function
+    if isinstance(call, ast.Call):
+        name = next((kw.value for kw in call.keywords if kw.arg == "name"), None)
+        if name is None and call.args:
+            name = call.args[0]
+        if isinstance(name, ast.Constant) and isinstance(name.value, str):
+            return name.value
     return function
 
 
@@ -161,10 +144,10 @@ def inspect_server(path: Path) -> dict[str, Any]:
     deployment = fastmcp_config.get("deployment", {})
     has_http_config = False
     if isinstance(deployment, dict):
-        transport = deployment.get("transport", "")
-        if not isinstance(transport, str):
+        transport = deployment.get("transport")
+        if transport is not None and not isinstance(transport, str):
             raise ValueError(
-                f"Invalid {fastmcp_path}: expected 'deployment.transport' to be a string"
+                f"Invalid {fastmcp_path}: expected 'deployment.transport' to be a string or null"
             )
         has_http_config = bool(
             transport in {"http", "streamable-http", "sse"} and deployment.get("path")
