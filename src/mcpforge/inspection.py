@@ -1,9 +1,15 @@
-"""Read-only inspection helpers for generated mcpforge servers."""
+"""Read-only inspection helpers for generated mcpforge servers.
+
+Python tool inspection flags each name or string literal equal to tool or add_tool,
+except enumerated decorator attributes and AST attribute targets being stored or deleted.
+Lookups built without either token, such as "to" + "ol", are outside its scope.
+"""
 
 import ast
 import re
 import tokenize
 from collections.abc import Iterator
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -35,28 +41,13 @@ def _tool_name(decorator: ast.expr, function: str) -> str:
     return function
 
 
-def _lookup_issues(call: ast.Call) -> Iterator[str]:
-    match call.func:
-        case ast.Name(id="getattr") | ast.Attribute(value=ast.Name(id="builtins"), attr="getattr"):
-            lookup = "getattr"
-            if len(call.args) >= 2 and not isinstance(call.args[1], ast.Constant):
-                yield f"Line {call.lineno}: getattr with a dynamic name could reference a tool"
-        case (
-            ast.Name(id="attrgetter")
-            | ast.Attribute(value=ast.Name(id="operator"), attr="attrgetter")
-        ):
-            lookup = "attrgetter"
-        case _:
-            return
-
-    for arg in call.args:
-        if isinstance(arg, ast.Constant) and arg.value in ("tool", "add_tool"):
-            yield f"Line {arg.lineno}: {arg.value!r} passed to {lookup}"
-
-
-def _python_tool_names(tree: ast.Module) -> tuple[list[str], list[str]]:
+def _decorated_tools(tree: ast.Module) -> tuple[set[str], set[tuple[int, int]]]:
     names: set[str] = set()
-    recognized: set[ast.Attribute] = set()
+    exempt_attributes = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del))
+    ]
     statements = tree.body.copy()
     while statements:
         node = statements.pop()
@@ -67,22 +58,78 @@ def _python_tool_names(tree: ast.Module) -> tuple[list[str], list[str]]:
                 target = decorator.func if isinstance(decorator, ast.Call) else decorator
                 if isinstance(target, ast.Attribute) and target.attr == "tool":
                     names.add(_tool_name(decorator, node.name))
-                    recognized.add(target)
+                    exempt_attributes.append(target)
 
-    # Account for references outside the supported decorators, including nested
-    # definitions, aliases and calls such as server.tool()(fn).
-    reasons: list[str] = []
-    for expr in ast.walk(tree):
-        if isinstance(expr, ast.Call):
-            reasons.extend(_lookup_issues(expr))
-        if not isinstance(expr, ast.Attribute) or not isinstance(expr.ctx, ast.Load):
+    return names, {
+        (attr.end_lineno, attr.end_col_offset)
+        for attr in exempt_attributes
+        if attr.end_lineno is not None and attr.end_col_offset is not None
+    }
+
+
+def _fallback_tools(code: str) -> tuple[set[str], set[tuple[int, int]]]:
+    # The legacy pattern recognizes standalone @mcp.tool declarations.
+    pattern = (
+        r"^@mcp\.tool[ \t]*(\((?:.*\n(?=[ \t)\n]))*.*\))?[ \t]*(?:#.*)?\s*\n"
+        r"(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)"
+    )
+    names: set[str] = set()
+    exempt: set[tuple[int, int]] = set()
+    line, previous = 1, 0
+    for match in re.finditer(pattern, code, re.MULTILINE):
+        arguments, name = match.groups()
+        if arguments:
+            try:
+                decorator = ast.parse(f"tool{arguments}", mode="eval").body
+            except (SyntaxError, ValueError):
+                pass  # The function name is still recognizable.
+            else:
+                name = _tool_name(decorator, name)
+        names.add(name)
+        line += code.count("\n", previous, match.start())
+        previous = match.start()
+        exempt.add((line, len("@mcp.tool")))
+    return names, exempt
+
+
+def _token_issues(code: str, exempt: set[tuple[int, int]]) -> Iterator[str]:
+    for token in tokenize.generate_tokens(StringIO(code).readline):
+        if token.type == tokenize.STRING:
+            try:
+                value = ast.literal_eval(token.string)
+            except (ValueError, SyntaxError):
+                continue
+        elif token.type == tokenize.NAME:
+            value = token.string
+        else:
             continue
-        if expr.attr == "tool" and expr not in recognized:
-            reasons.append(
-                f"Line {expr.lineno}: .tool outside a module or class function decorator"
-            )
-        elif expr.attr == "add_tool":
-            reasons.append(f"Line {expr.lineno}: dynamic .add_tool registration")
+        if value in ("tool", "add_tool"):
+            # AST columns count UTF-8 bytes. Token columns count characters.
+            if token.type == tokenize.NAME:
+                line, column = token.end
+                if (line, len(token.line[:column].encode("utf-8"))) in exempt:
+                    continue
+            yield f"Line {token.start[0]}: {value!r} could reference a tool registration"
+
+
+def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
+    file_issue = None
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        location = f" on line {exc.lineno}" if exc.lineno else ""
+        file_issue = f"Syntax error{location}: {exc.msg}"
+        names, exempt = _fallback_tools(code)
+    else:
+        names, exempt = _decorated_tools(tree)
+
+    reasons: list[str] = []
+    try:
+        reasons.extend(_token_issues(code, exempt))
+    except (tokenize.TokenError, SyntaxError) as exc:
+        file_issue = file_issue or f"Cannot tokenize Python source: {exc}"
+    if file_issue:
+        reasons.insert(0, file_issue)
     return sorted(names), reasons
 
 
@@ -164,16 +211,11 @@ def inspect_server(path: Path) -> dict[str, Any]:
         try:
             with tokenize.open(server_py) as source:
                 code = source.read()
-            tree = ast.parse(code, filename=server_py.name)
-        except SyntaxError as exc:
-            tools = []
-            location = f" on line {exc.lineno}" if exc.lineno else ""
-            tool_issues = [f"Syntax error{location}: {exc.msg}"]
-        except (OSError, UnicodeError, LookupError) as exc:
+        except (OSError, UnicodeError, LookupError, SyntaxError) as exc:
             tools = []
             tool_issues = [f"Cannot read Python source: {exc}"]
         else:
-            tools, tool_issues = _python_tool_names(tree)
+            tools, tool_issues = _python_tool_names(code)
         resources = _match_names(
             r"^@mcp\.resource\([^\n]*\)\s*\n(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)",
             code,
