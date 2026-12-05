@@ -738,17 +738,30 @@ async def test_generate_rejects_unsupported_option_before_planning(openapi_dry_r
     parse.assert_not_called()
 
 
-async def test_generate_keeps_explicit_transport_from_request():
-    from mcpforge.mcp_server import generate
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({"transport": "stdio"}, "stdio"),
+        ({"transport": "streamable-http"}, "streamable-http"),
+        ({}, "sse"),
+    ],
+)
+async def test_plan_and_generate_dry_run_agree_on_transport(options, expected):
+    from mcpforge.mcp_server import generate, plan
 
     provider_plan = _mock_plan()
     provider_plan.transport = "sse"
     with (
         patch("mcpforge.mcp_server._get_client"),
-        patch("mcpforge.mcp_server.extract_plan", new=AsyncMock(return_value=provider_plan)),
+        patch(
+            "mcpforge.mcp_server.extract_plan",
+            side_effect=[provider_plan, provider_plan.model_copy()],
+        ),
     ):
-        result = await generate("example", transport="stdio", dry_run=True)
-    assert result["plan"]["transport"] == "stdio"
+        preview = await plan("example", **options)
+        result = await generate("example", dry_run=True, **options)
+    assert result["plan"]["transport"] == expected
+    assert preview["transport"] == expected
 
 
 @pytest.mark.parametrize(

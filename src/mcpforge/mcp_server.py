@@ -281,7 +281,7 @@ async def validate(server_path: str) -> dict:
 @mcp.tool
 async def plan(
     description: str,
-    transport: str = "streamable-http",
+    transport: str | None = None,
     model: str = _DEFAULT_MODEL,
     provider: str = DEFAULT_PROVIDER,
 ) -> dict:
@@ -289,8 +289,12 @@ async def plan(
 
     Returns a dict with keys: name, slug, description, tools (list), transport.
     """
+    if transport is not None:
+        transport = _choice("transport", transport, TRANSPORTS)
     client = _get_client(model, provider)
-    server_plan = await extract_plan(description, client, transport)
+    server_plan = await extract_plan(description, client, transport or "streamable-http")
+    if transport is not None:
+        server_plan.transport = transport
     return server_plan.model_dump()
 
 
