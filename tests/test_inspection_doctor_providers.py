@@ -268,6 +268,9 @@ def test_inspect_safeforge_tool():
         ('name="prefix" + suffix', "internal"),
         ('**{"name": "alias"}', "internal"),
         ('annotations=dict(name="nested")', "internal"),
+        ('""', "internal"),
+        ("name=''", "internal"),
+        ("name_or_fn='alias'", "alias"),
     ],
 )
 def test_inspect_registered_tool_name(tmp_path, arguments, expected):
