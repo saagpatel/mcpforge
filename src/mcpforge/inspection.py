@@ -2,6 +2,7 @@
 
 import ast
 import re
+import tokenize
 from pathlib import Path
 from typing import Any
 
@@ -19,30 +20,47 @@ def _match_names(pattern: str, text: str) -> list[str]:
     return sorted(set(re.findall(pattern, text, flags=re.MULTILINE)))
 
 
-def _tool_name(arguments: str, function: str) -> str:
+def _tool_name(decorator: ast.expr, function: str) -> str:
     """Read a literal positional or keyword tool name from this decorator."""
-    try:
-        call = ast.parse(f"tool{arguments}", mode="eval").body
-    except (SyntaxError, ValueError):
-        return function
-    if isinstance(call, ast.Call):
-        name = next((kw.value for kw in call.keywords if kw.arg in {"name", "name_or_fn"}), None)
-        if name is None and call.args:
-            name = call.args[0]
+    if isinstance(decorator, ast.Call):
+        name = next(
+            (kw.value for kw in decorator.keywords if kw.arg in {"name", "name_or_fn"}), None
+        )
+        if name is None and decorator.args:
+            name = decorator.args[0]
         # FastMCP falls back to the function's name for an empty string, as it does for no name.
         if isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value:
             return name.value
     return function
 
 
-def _python_tool_names(code: str) -> list[str]:
-    # A called decorator may continue over indented lines before its closing parenthesis.
-    pattern = (
-        r"^@mcp\.tool[ \t]*(\((?:.*\n(?=[ \t)\n]))*.*\))?[ \t]*(?:#.*)?\s*\n"
-        r"(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)"
-    )
-    matches = re.findall(pattern, code, re.MULTILINE)
-    return sorted({_tool_name(args, function) if args else function for args, function in matches})
+def _python_tool_names(tree: ast.Module) -> tuple[list[str], list[str]]:
+    names: set[str] = set()
+    recognized: set[ast.Attribute] = set()
+    statements = tree.body.copy()
+    while statements:
+        node = statements.pop()
+        if isinstance(node, ast.ClassDef):
+            statements.extend(node.body)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for decorator in node.decorator_list:
+                target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                if isinstance(target, ast.Attribute) and target.attr == "tool":
+                    names.add(_tool_name(decorator, node.name))
+                    recognized.add(target)
+
+    # Account for references outside the supported decorators, including nested
+    # definitions, aliases and calls such as server.tool()(fn).
+    reasons = []
+    for expr in ast.walk(tree):
+        if isinstance(expr, ast.Attribute) and expr.attr == "tool" and expr not in recognized:
+            reasons.append(
+                f"Line {expr.lineno}: .tool outside a module or class function decorator"
+            )
+        elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
+            if expr.func.attr == "add_tool":
+                reasons.append(f"Line {expr.lineno}: dynamic .add_tool registration")
+    return sorted(names), reasons
 
 
 def _env_vars_from_text(text: str) -> list[str]:
@@ -83,10 +101,10 @@ def inspect_server(path: Path) -> dict[str, Any]:
     pyproject = root / "pyproject.toml"
     language = "unknown"
     code = ""
+    tool_issues: list[str] = []
 
     if server_py.exists():
         language = "python"
-        code = _read_text(server_py)
         required_files = [
             "server.py",
             "test_server.py",
@@ -119,7 +137,17 @@ def inspect_server(path: Path) -> dict[str, Any]:
         missing_files = [rel for rel in missing_files if rel != "server.py or src/server.ts"]
 
     if language == "python":
-        tools = _python_tool_names(code)
+        try:
+            with tokenize.open(server_py) as source:
+                code = source.read()
+            tools, tool_issues = _python_tool_names(ast.parse(code, filename=server_py.name))
+        except SyntaxError as exc:
+            tools = []
+            location = f" on line {exc.lineno}" if exc.lineno else ""
+            tool_issues = [f"Syntax error{location}: {exc.msg}"]
+        except (OSError, UnicodeError) as exc:
+            tools = []
+            tool_issues = [f"Cannot read Python source: {exc}"]
         resources = _match_names(
             r"^@mcp\.resource\([^\n]*\)\s*\n(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)",
             code,
@@ -169,7 +197,7 @@ def inspect_server(path: Path) -> dict[str, Any]:
         and has_remote_checklist
     )
 
-    return {
+    result = {
         "path": str(root),
         "exists": root.exists(),
         "name": name,
@@ -202,3 +230,6 @@ def inspect_server(path: Path) -> dict[str, Any]:
         "missing_files": missing_files,
         "validation_ready": bool(root.exists() and language != "unknown" and not missing_files),
     }
+    if language == "python":
+        result["uncertain"] = [{"file": server_py.name, "reason": reason} for reason in tool_issues]
+    return result

@@ -164,6 +164,23 @@ class TestInspectAndDoctorCommands:
         payload = json.loads(result.output)
         assert payload["tools"]["names"] == ["ping"]
 
+    def test_inspect_reports_syntax_error(self, tmp_path):
+        (tmp_path / "server.py").write_text("@mcp.tool\ndef ping(): pass\nif (")
+        runner = CliRunner()
+
+        result = runner.invoke(cli, ["inspect", str(tmp_path), "--json"])
+        assert result.exit_code == 0
+        payload = json.loads(result.output)
+        assert payload["tools"] == {"names": [], "count": 0}
+        (issue,) = payload["uncertain"]
+        assert issue["file"] == "server.py"
+        assert "syntax" in issue["reason"].lower()
+
+        result = runner.invoke(cli, ["inspect", str(tmp_path)])
+        assert result.exit_code == 0
+        assert "Uncertain" in result.output
+        assert "server.py" in result.output
+
     @pytest.mark.parametrize("ok, expected_exit_code", [(True, 0), (False, 1)])
     def test_doctor_json(self, tmp_path, ok, expected_exit_code):
         report = {
