@@ -1157,8 +1157,11 @@ def inspect_cmd(path: str, json_output: bool) -> None:
     table.add_row("Path", info["path"])
     table.add_row("Language", info["language"])
     table.add_row(
-        "Tools", f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"
+        "Known tools" if info.get("uncertain") else "Tools",
+        f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})",
     )
+    for issue in info.get("uncertain", []):
+        table.add_row("Uncertain", Text(f"{issue['file']}: {issue['reason']}"))
     table.add_row(
         "Resources",
         f"{info['resources']['count']} ({', '.join(info['resources']['names']) or 'none'})",
