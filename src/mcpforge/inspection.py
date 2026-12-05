@@ -53,13 +53,14 @@ def _python_tool_names(tree: ast.Module) -> tuple[list[str], list[str]]:
     # definitions, aliases and calls such as server.tool()(fn).
     reasons = []
     for expr in ast.walk(tree):
-        if isinstance(expr, ast.Attribute) and expr.attr == "tool" and expr not in recognized:
+        if not isinstance(expr, ast.Attribute):
+            continue
+        if expr.attr == "tool" and expr not in recognized:
             reasons.append(
                 f"Line {expr.lineno}: .tool outside a module or class function decorator"
             )
-        elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
-            if expr.func.attr == "add_tool":
-                reasons.append(f"Line {expr.lineno}: dynamic .add_tool registration")
+        elif expr.attr == "add_tool" and isinstance(expr.ctx, ast.Load):
+            reasons.append(f"Line {expr.lineno}: dynamic .add_tool registration")
     return sorted(names), reasons
 
 
@@ -140,14 +141,16 @@ def inspect_server(path: Path) -> dict[str, Any]:
         try:
             with tokenize.open(server_py) as source:
                 code = source.read()
-            tools, tool_issues = _python_tool_names(ast.parse(code, filename=server_py.name))
+            tree = ast.parse(code, filename=server_py.name)
         except SyntaxError as exc:
             tools = []
             location = f" on line {exc.lineno}" if exc.lineno else ""
             tool_issues = [f"Syntax error{location}: {exc.msg}"]
-        except (OSError, UnicodeError) as exc:
+        except (OSError, UnicodeError, LookupError) as exc:
             tools = []
             tool_issues = [f"Cannot read Python source: {exc}"]
+        else:
+            tools, tool_issues = _python_tool_names(tree)
         resources = _match_names(
             r"^@mcp\.resource\([^\n]*\)\s*\n(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)",
             code,

@@ -318,6 +318,7 @@ class Catalog:
         "registered = server.tool(lambda: 42)",
         "register = mcp.tool\nregister(helper)",
         "mcp.add_tool(helper)",
+        "register = mcp.add_tool\nregister(helper)",
     ],
 )
 def test_inspect_unsupported_tool_registration(tmp_path, source):
@@ -356,6 +357,16 @@ def test_inspect_utf8_bom_server(tmp_path):
         encoding="utf-8-sig",
     )
     assert inspect_server(tmp_path)["tools"] == {"names": ["ping"], "count": 1}
+
+
+def test_inspect_non_text_coding_cookie(tmp_path):
+    (tmp_path / "server.py").write_bytes(b"# coding: base64\n@mcp.tool\ndef ping(): pass\n")
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": [], "count": 0}
+    (issue,) = result["uncertain"]
+    assert issue["file"] == "server.py"
+    assert "Cannot read Python source" in issue["reason"]
 
 
 @pytest.mark.parametrize(("transport", "remote"), [("sse", True), ("stdio", False)])
