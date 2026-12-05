@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -278,12 +279,118 @@ def test_inspect_registered_tool_name(tmp_path, arguments, expected):
     assert inspect_server(tmp_path)["tools"] == {"names": [expected], "count": 1}
 
 
-def test_inspect_tool_with_newer_python_syntax(tmp_path):
-    # Type parameter defaults require Python 3.13. Inspection also runs on Python 3.12.
+def test_inspect_tools_in_module_and_class_bodies(tmp_path):
     (tmp_path / "server.py").write_text(
-        "type Rows[T = int] = list[T]\n@mcp.tool()\nasync def rows() -> Rows: pass\n"
+        """
+@server.tool
+def lookup(value):
+    match value:
+        case None: return ""
+
+@mcp.tool()
+async def refresh(): pass
+
+class Catalog:
+    @classmethod
+    @server.tool(
+        name="public",
     )
-    assert inspect_server(tmp_path)["tools"] == {"names": ["rows"], "count": 1}
+    @wrap
+    async def internal(cls): pass
+
+    @mcp.tool
+    def size(self): pass
+"""
+    )
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["lookup", "public", "refresh", "size"], "count": 4}
+    assert result["uncertain"] == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def outer():\n    @mcp.tool\n    def nested(): pass",
+        "@mcp.tool()\nclass NotAFunction: pass",
+        "if enabled:\n    @mcp.tool\n    def conditional(): pass",
+        "mcp.tool()(helper)",
+        "registered = server.tool(lambda: 42)",
+        "register = mcp.tool\nregister(helper)",
+        "mcp.add_tool(helper)",
+        "register = mcp.add_tool\nregister(helper)",
+    ],
+)
+def test_inspect_unsupported_tool_registration(tmp_path, source):
+    (tmp_path / "server.py").write_text("@mcp.tool\ndef known(): pass\n" + source)
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["known"], "count": 1}
+    (issue,) = result["uncertain"]
+    assert issue["file"] == "server.py"
+    assert "tool" in issue["reason"]
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        ("getattr(mcp, 'tool')()(extra)", [3]),
+        ("getattr(mcp, 'add_tool')(extra)", [3]),
+        ("from operator import attrgetter as pick\npick('tool')(mcp)()(extra)", [4]),
+        ("getattr(*(mcp, 'tool'))()(extra)", [3]),
+        ("getattr(mcp, name)", []),
+        ("getattr(mcp, 'to' + 'ol')", []),
+        ("tool = r'''add_tool''', u't\\x6fol', b'tool'  # tool", [3, 3, 3]),
+        ("é.tool = é.tool", [3]),
+        ("operator.attrgetter(\n    'tool', 'other', 'add_tool')(mcp)", [4, 4]),
+        ("getattr(mcp, 'other', 'tool')", [3]),
+        ("getattr(mcp, 'other')", []),
+        ("class State:\n    def reset(self):\n        self.tool = None\n        del obj.tool", []),
+        ("", []),
+    ],
+)
+def test_inspect_tool_reference_occurrences(tmp_path, source, lines):
+    (tmp_path / "server.py").write_text("@mcp.tool\ndef known(): pass\n" + source)
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["known"], "count": 1}
+    assert [issue["file"] for issue in result["uncertain"]] == ["server.py"] * len(lines)
+    for issue, line in zip(result["uncertain"], lines, strict=True):
+        assert issue["reason"].startswith(f"Line {line}:")
+
+
+@pytest.mark.parametrize(
+    ("min_version", "syntax"),
+    [
+        ((3, 12), "type Rows[T] = list[T]"),
+        ((3, 13), "type Rows[T = int] = list[T]"),
+        ((3, 14), 'template = t"rows"'),
+    ],
+)
+def test_inspect_tool_with_newer_python_syntax(tmp_path, min_version, syntax):
+    (tmp_path / "server.py").write_text(f"{syntax}\n@mcp.tool()\nasync def rows(): pass\n")
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["rows"], "count": 1}
+    if sys.version_info >= min_version:
+        assert result["uncertain"] == []
+    else:
+        (issue,) = result["uncertain"]
+        assert issue["file"] == "server.py"
+        assert "syntax" in issue["reason"].lower()
+
+
+def test_inspect_token_warnings_after_parse_failure(tmp_path):
+    (tmp_path / "server.py").write_text(
+        "invalid =\n@mcp.tool(name='public')\ndef internal(): pass\n"
+        "register = 'add_tool'\nobj.tool = None\n"
+    )
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": ["public"], "count": 1}
+    syntax, literal, target = result["uncertain"]
+    assert "Syntax error on line 1" in syntax["reason"]
+    assert literal["reason"].startswith("Line 4:")
+    assert target["reason"].startswith("Line 5:")
 
 
 def test_inspect_utf8_bom_server(tmp_path):
@@ -292,6 +399,16 @@ def test_inspect_utf8_bom_server(tmp_path):
         encoding="utf-8-sig",
     )
     assert inspect_server(tmp_path)["tools"] == {"names": ["ping"], "count": 1}
+
+
+def test_inspect_non_text_coding_cookie(tmp_path):
+    (tmp_path / "server.py").write_bytes(b"# coding: base64\n@mcp.tool\ndef ping(): pass\n")
+
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": [], "count": 0}
+    (issue,) = result["uncertain"]
+    assert issue["file"] == "server.py"
+    assert "Cannot read Python source" in issue["reason"]
 
 
 @pytest.mark.parametrize(("transport", "remote"), [("sse", True), ("stdio", False)])
