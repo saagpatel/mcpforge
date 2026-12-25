@@ -19,6 +19,7 @@ from click.testing import CliRunner
 from mcpforge import validator
 from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
+from mcpforge.models import TESTS_STOPPED
 from mcpforge.validator import (
     _matches,
     _python,
@@ -188,8 +189,8 @@ async def test_a_pytest_from_elsewhere_does_not_stand_in(tmp_path: Path, monkeyp
     assert result["import_ok"] is True
     assert result["valid"] is result["tests_ok"] is False
     assert result["environment"] == str(environment)
-    assert "pytest is not installed" in result["errors"][-1]
-    assert str(environment) in result["errors"][-1]
+    assert result["errors"] == [TESTS_STOPPED]
+    assert f"pytest is not installed in {environment}" in result["test_output"]
 
 
 async def test_both_steps_run_in_the_chosen_environment(tmp_path: Path, monkeypatch) -> None:
@@ -274,7 +275,7 @@ async def test_the_installed_pytest_runs_and_no_other(
 
     assert result["valid"] is False
     assert (result["tests_run"], result["tests_failed"]) == ((1, 1) if installed else (0, 0))
-    assert ("pytest is not installed" in "".join(result["errors"])) is not installed
+    assert ("pytest is not installed" in result["test_output"]) is not installed
 
 
 def _system_python(prefix: Path) -> Path:
@@ -318,7 +319,7 @@ async def test_a_pytest_the_environment_only_inherits_does_not_count(
     result = await validate(str(project))
 
     assert (result["import_ok"], result["valid"], result["tests_run"]) == (True, False, 0)
-    assert f"pytest is not installed in {environment} itself" in result["errors"][-1]
+    assert f"pytest is not installed in {environment} itself" in result["test_output"]
 
 
 @pytest.mark.parametrize(

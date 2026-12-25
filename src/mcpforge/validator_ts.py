@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from mcpforge.models import ValidationNotRunResult, ValidationResult
+from mcpforge.models import TESTS_STOPPED, ValidationNotRunResult, ValidationResult
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +152,8 @@ async def validate_server_ts(output_dir: Path, *, skip_execution: bool = False) 
 
     # Step 3: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests_ts(output_dir)
+    if not tests_passed and tests_run == 0:
+        errors.append(TESTS_STOPPED)
 
     return ValidationResult(
         syntax_ok=True,

@@ -42,6 +42,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   install the package instead. A file named in `UV_ENV_FILE` is no longer read: export
   its variables. Without a `pyproject.toml`, `uv sync` does not run.
 
+### Fixed
+
+- A fresh install could bring in version 1 or later of the `anthropic` package, which no
+  longer takes `temperature`. Generating with the default model then stopped with a
+  `TypeError`. mcpforge now asks for `anthropic` below 1, and for `openai` below 4.
+  0.3.4 has the same problem: `pip install "anthropic<1"` in its environment helps there.
+- The MCP server's `validate` tool finds the environment of a uv workspace member and one
+  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
+- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
+- A `ruff` that fails without a message is reported instead of counting as a clean file.
+- A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
+- `validate` answers at once for a folder without a server, and for one where `server.py`
+  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
+- `validate` says so when the tests stop before any of them has a result, and shows the
+  end of their output. The MCP server's `validate` returns `errors` and `test_output` when
+  validation ran.
+- Messages with square brackets are printed as they are. They could end `validate` with
+  an error of its own.
+
 ### Security
 
 - `mcpforge-server` and `fastmcp-builder` no longer take FastMCP options from a `.env`
@@ -54,23 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
   variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
   They could load code from the current folder or make lint overwrite a file. Ruff no
-  longer writes a cache.
+  longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails lint.
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
   is started by its full path, and a step whose sandbox can't start is reported as failed.
-
-### Fixed
-
-- The MCP server's `validate` tool finds the environment of a uv workspace member and one
-  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
-- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
-- A `ruff` that fails without a message is reported instead of counting as a clean file.
-- A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
-- The MCP server's `validate` also returns the `errors` when validation ran. When the
-  tests fail before any of them has a result, their output is one of the errors.
-- `validate` answers at once for a folder without a server, and for one where `server.py`
-  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
-- Messages with square brackets are printed as they are. They could end `validate` with
-  an error of its own.
 
 ## [0.4.0] - 2026-12-24
 
