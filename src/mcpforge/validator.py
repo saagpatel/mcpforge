@@ -154,14 +154,16 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
         return False, "Import check timed out after 30 seconds"
 
 
+NO_PYTEST = "pytest is not installed in the project's environment, so its tests did not run"
+
 # `uv run pytest` takes a pytest from PATH if the project's environment has none. This runs only
 # the command in the folder where the environment's Python has its commands.
-_OWN_PYTEST = """\
+_OWN_PYTEST = f"""\
 import os, subprocess, sys, sysconfig
 name = "pytest.exe" if os.name == "nt" else "pytest"
 own = os.path.join(sysconfig.get_path("scripts"), name)
 if not os.path.isfile(own):
-    sys.exit("pytest is not installed in the project's environment")
+    sys.exit({NO_PYTEST!r})
 sys.exit(subprocess.call([own, *sys.argv[1:]]))
 """
 
@@ -345,6 +347,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir)
+    if not tests_run and NO_PYTEST in test_output:
+        errors.append(NO_PYTEST)
 
     return ValidationResult(
         syntax_ok=True,

@@ -1,16 +1,23 @@
 """Tests for mcpforge validator module."""
 
+import asyncio
+import json
 import os
 import subprocess
+import sys
 import sysconfig
 import venv
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 
+from mcpforge import mcp_server
+from mcpforge.cli import cli
 from mcpforge.models import KNOWN_PACKAGES, PromptDef, ResourceDef, ServerPlan, ToolDef
 from mcpforge.sandbox import RUFF_MISSING
 from mcpforge.validator import (
+    NO_PYTEST,
     check_import,
     check_lint,
     check_packages,
@@ -699,11 +706,14 @@ def _command(path, text: str) -> None:
 @pytest.fixture
 def without_pytest(tmp_path, monkeypatch):
     """A project whose environment has no pytest; the one on PATH would report success."""
+    if sys.platform == "win32":
+        pytest.skip("the commands here are shell scripts")
     project = tmp_path / "my project"
     project.mkdir()
     (project / "pyproject.toml").write_text(
         '[project]\nname = "x"\nversion = "1"\nrequires-python = ">=3.12"\n'
     )
+    (project / "server.py").write_text("mcp = 1\n")
     (project / "test_server.py").write_text("def test_x(): pass\n")
     venv.create(project / ".venv")
     (tmp_path / "bin").mkdir()
@@ -721,7 +731,7 @@ async def test_no_other_pytest_stands_in(without_pytest, monkeypatch, pythonpath
     passed, tests_run, _, output = await run_tests(without_pytest)
 
     assert not passed and tests_run == 0
-    assert "pytest is not installed in the project" in output and "from PATH" not in output
+    assert NO_PYTEST in output and "from PATH" not in output
 
 
 async def test_the_projects_own_pytest_runs_unchanged(without_pytest, monkeypatch) -> None:
@@ -732,3 +742,17 @@ async def test_the_projects_own_pytest_runs_unchanged(without_pytest, monkeypatc
 
     assert passed and tests_run == 1
     assert "own error: test_server.py -v --tb=short" in output and "from PATH" not in output
+
+
+async def test_a_missing_pytest_is_named_to_the_user(without_pytest, monkeypatch) -> None:
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(without_pytest))
+    with patch("mcpforge.cli.uv_sync", new=AsyncMock(return_value=None)):
+        run, args = CliRunner().invoke, ["validate", str(without_pytest)]
+        text = await asyncio.to_thread(run, cli, args)
+        as_json = await asyncio.to_thread(run, cli, [*args, "--json"])
+    over_mcp = await mcp_server.validate(".")
+
+    assert text.exit_code == as_json.exit_code == 1
+    assert NO_PYTEST in " ".join(text.output.split())
+    for answer in (json.loads(as_json.output), over_mcp):
+        assert answer["import_ok"] and not answer["valid"] and answer["errors"] == [NO_PYTEST]
