@@ -43,6 +43,25 @@ def test_registry_metadata_matches_package_version() -> None:
     ]
 
 
+def test_release_version_agrees_everywhere() -> None:
+    """pyproject, __init__, both server.json fields, README and changelog name one version."""
+    version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "version"
+    ]
+    metadata = json.loads(Path("server.json").read_text(encoding="utf-8"))
+    readme = Path("README.md").read_text(encoding="utf-8")
+    changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+
+    assert mcpforge.__version__ == version
+    assert metadata["version"] == version
+    assert [package["version"] for package in metadata["packages"]] == [version]
+    assert f"The current package version is {version}," in readme
+    assert re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.M)
+    assert (
+        f"[{version}]: https://github.com/saagpatel/mcpforge/releases/tag/v{version}" in changelog
+    )
+
+
 async def test_runtime_version_matches_package_version() -> None:
     project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
 
