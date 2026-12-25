@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The plan that a model provider is asked for no longer lists the eight SafeForge fields of
+  a tool (`permissions`, `auth_scopes`, `data_zones`, `egress_destinations` and the four
+  `*_hint` fields). They went to the provider with every planning request. A plan that
+  carries them still loads, and the SafeForge receipt reads them as before.
+
 ### Removed
 
 - The TypeScript version of the failure runtime. No generated server ever used it, only
