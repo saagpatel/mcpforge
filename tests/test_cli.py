@@ -318,7 +318,8 @@ class TestValidate:
         runner = CliRunner()
         with (
             patch(
-                "mcpforge.cli.uv_sync", new=AsyncMock(return_value="Package allowlist violation")
+                "mcpforge.cli.sync_project",
+                new=AsyncMock(return_value="Package allowlist violation"),
             ),
             patch(
                 "mcpforge.cli.validate_server", new=AsyncMock(return_value=None)
