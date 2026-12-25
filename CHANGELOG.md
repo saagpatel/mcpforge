@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
+- `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
+  is a link, also a hard link. They used to read and write through it, which could reach a
+  file outside the project.
 - Lint and `doctor` start `ruff` without your `PYTHONPATH`, which could load a `ruff.py`
   from the current folder. Ruff no longer writes a cache.
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
