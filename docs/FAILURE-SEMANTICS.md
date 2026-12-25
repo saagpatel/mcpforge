@@ -24,10 +24,12 @@ returns partial data: the cancelled request has no MCP response. Pagination's
 `cursor_expired` and `page_shifted` are failure kinds governed by the same
 contract and resolver.
 
-Generated Python tool registrations and the TypeScript `MCP_TOOL_HANDLERS`
+The contract fixtures, the pagination examples and the TypeScript `MCP_TOOL_HANDLERS`
 adapter preserve the normalized envelope as structured content. Outcomes with
 `status: "failed"` set the MCP tool result's `isError` flag; `incomplete` outcomes
-remain ordinary results with partial items and failure details intact. The
+remain ordinary results with partial items and failure details intact. Servers
+generated from a plan return the same envelope as an ordinary result: a failure
+there shows in `status`, not in `isError`. The
 lower-level `TOOL_HANDLERS` continue to return normalized envelopes for fixture
 comparison and custom MCP wiring.
 
@@ -50,7 +52,8 @@ and the Python runtime. Regenerate them with
 
 ## Generated MCP tool results
 
-These examples show FastMCP's tool result serialization. Failed outcomes set
+These examples show FastMCP's tool result serialization in the contract fixtures and
+pagination examples. Failed outcomes set
 `isError: true`; incomplete outcomes carry partial items in an ordinary result.
 
 ### Failed outcome

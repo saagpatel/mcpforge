@@ -24,9 +24,10 @@ change is that new servers and every bundled example now ask for
   cancellation and cleanup, in `failure_contracts.json` and `failure_runtime.py`.
   They are written when a tool declares a failure contract or pagination. An OpenAPI
   operation with a recognised pagination parameter (`cursor`, `page_token`, `offset`
-  and similar) gets them without asking, and its tools then return a `status`,
-  `failure` and `items` envelope instead of the raw upstream response. Failed results
-  set `isError` and keep the envelope; incomplete outcomes stay normal results.
+  and similar) gets them without asking. All tools of that server that call an upstream
+  service are then generated to return a `status`, `failure` and `items` envelope
+  instead of the raw response. Check `status`: a failure there does not set `isError`.
+  Only the pagination examples and the contract fixtures set it.
   Generated TypeScript servers don't have this; a TypeScript version of the runtime
   is used by `mcpforge contracts fixtures` only.
 - A no-execute forge receipt for SafeForge, which also records the runtime
