@@ -216,6 +216,12 @@ Useful status flags:
 - `mcpforge doctor --json`
 - `mcpforge version --json`
 
+For a Python server, `mcpforge inspect` lists every function in `server.py` under a decorator
+called `tool`. It reads the file and does not run it, so it cannot say whether a tool is
+really registered. `tools.unsure` holds the names it cannot settle from the decorator, such
+as `name=VARIABLE`, `**options`, or a second decorator below `@mcp.tool`. If the file does not
+parse, `tools.parse_error` says why, and the list holds only what a simple text search finds.
+
 `mcpforge doctor --json` always prints the complete JSON report and exits 0 when
 the report's `ok` is true, or 1 when it is false, matching ordinary `doctor`.
 
