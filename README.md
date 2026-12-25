@@ -253,6 +253,7 @@ The current package version is 0.4.1, and its name on PyPI is `fastmcp-builder`.
 
 - Generated code runs during ordinary validation. macOS uses `sandbox-exec` when available; non-macOS validation runs without that sandbox. Review generated code before use.
 - Installing dependencies is never sandboxed and can run the project's own code. `mcpforge validate` and `update` run `uv sync`, and TypeScript validation runs `npm install`. Review a project that isn't yours first. The MCP server's `validate` tool doesn't install Python dependencies.
+- `generate --force` and `demo --force` overwrite files in the target folder. If one of them is a link, they can write to the file it leads to. Use `--force` only in a folder whose contents you know.
 - Python `--no-execute` performs static syntax, security, and lint checks only; imports and generated tests do not run. Static results are not proof of runtime behavior.
 - The update command currently handles Python servers. TypeScript validation is narrower than the Python validation pipeline and does not use the Python lint or security stages.
 - Provider compatibility and deployment readiness depend on the selected provider and environment. See [the provider matrix](docs/PROVIDER-MATRIX.md).
