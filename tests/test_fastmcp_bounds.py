@@ -1,0 +1,72 @@
+"""Every FastMCP requirement the project writes or ships carries an upper limit."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REQUIRED = "fastmcp>=3.4.10,<4"
+# A fastmcp requirement as written in pyproject.toml, fastmcp.json and templates.
+REQUIREMENT = re.compile(r"""["']fastmcp\s*[<>=~!][^"']*["']""")
+SKIP_PARTS = {"node_modules", ".venv", "dist", "__pycache__", ".git"}
+
+
+def _scanned_files() -> list[Path]:
+    roots = [ROOT / "pyproject.toml", ROOT / "src", ROOT / "examples", ROOT / "docs"]
+    patterns = ("pyproject.toml", "fastmcp.json", "*.j2", "*.py", "*.md")
+    found: list[Path] = []
+    for root in roots:
+        if root.is_file():
+            found.append(root)
+            continue
+        for pattern in patterns:
+            found.extend(
+                path
+                for path in root.rglob(pattern)
+                if not SKIP_PARTS.intersection(path.relative_to(ROOT).parts)
+            )
+    return sorted(set(found))
+
+
+def _requirements() -> list[tuple[Path, str]]:
+    hits = []
+    for path in _scanned_files():
+        text = path.read_text(encoding="utf-8")
+        hits.extend((path, match.group(0).strip("\"'")) for match in REQUIREMENT.finditer(text))
+    return hits
+
+
+def test_every_fastmcp_requirement_has_the_same_bounds() -> None:
+    hits = _requirements()
+    assert hits, "expected to find fastmcp requirements"
+    bad = [f"{path.relative_to(ROOT)}: {req}" for path, req in hits if req != REQUIRED]
+    assert not bad, f"expected {REQUIRED!r} everywhere, found: {bad}"
+
+
+def test_package_templates_and_examples_are_covered() -> None:
+    covered = {path.relative_to(ROOT).as_posix() for path, _ in _requirements()}
+    assert "pyproject.toml" in covered
+    assert "src/mcpforge/templates/pyproject.toml.j2" in covered
+    assert "src/mcpforge/templates/fastmcp.json.j2" in covered
+    assert "src/mcpforge/pagination/examples_gen.py" in covered
+
+
+def test_every_python_example_declares_the_limit() -> None:
+    projects = [
+        path
+        for path in (ROOT / "examples").rglob("pyproject.toml")
+        if not SKIP_PARTS.intersection(path.relative_to(ROOT).parts)
+        and "fastmcp" in path.read_text(encoding="utf-8")
+    ]
+    assert len(projects) >= 10
+    missing = [p.relative_to(ROOT).as_posix() for p in projects if REQUIRED not in p.read_text()]
+    assert not missing, f"examples without {REQUIRED!r}: {missing}"
+
+
+def test_every_template_that_names_fastmcp_as_a_dependency_has_the_limit() -> None:
+    templates = ROOT / "src" / "mcpforge" / "templates"
+    for template in templates.glob("*.j2"):
+        text = template.read_text(encoding="utf-8")
+        if re.search(r'"fastmcp\b[^"]*"', text):
+            assert REQUIRED in text, template.name
