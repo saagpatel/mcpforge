@@ -222,6 +222,8 @@ class ValidationResult(BaseModel):
     tests_failed: int = 0
     test_output: str = ""
     errors: list[str] = Field(default_factory=list)
+    # The part of `errors` that self-heal may send to the model provider.
+    repair_errors: list[str] = Field(default_factory=list)
 
     @property
     def is_valid(self) -> bool:

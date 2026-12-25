@@ -348,7 +348,7 @@ async def _run_generate(
                     SpinnerColumn(), TextColumn("{task.description}"), console=console
                 ) as progress:
                     task = progress.add_task("Attempting self-heal...", total=None)
-                    fixed = await attempt_fix(main_code, result.errors, client)
+                    fixed = await attempt_fix(main_code, result.repair_errors, client)
                     if fixed:
                         (output_path / "server.py").write_text(fixed, encoding="utf-8")
                         progress.update(task, description="Re-validating after self-heal...")
@@ -432,7 +432,7 @@ async def _run_generate(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
             ) as progress:
                 task = progress.add_task("Attempting self-heal...", total=None)
-                fixed = await attempt_fix(server_code, result.errors, client)
+                fixed = await attempt_fix(server_code, result.repair_errors, client)
                 if fixed:
                     (output_path / "server.py").write_text(fixed, encoding="utf-8")
                     progress.update(task, description="Re-validating after self-heal...")
@@ -500,7 +500,7 @@ async def _run_update(
             SpinnerColumn(), TextColumn("{task.description}"), console=console
         ) as progress:
             task = progress.add_task("Attempting self-heal...", total=None)
-            fixed = await attempt_fix(server_code, result.errors, client)
+            fixed = await attempt_fix(server_code, result.repair_errors, client)
             if fixed:
                 (output_dir / "server.py").write_text(fixed, encoding="utf-8")
                 progress.update(task, description="Re-validating after self-heal...")
