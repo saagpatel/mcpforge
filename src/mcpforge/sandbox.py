@@ -13,17 +13,20 @@ from pathlib import Path
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
 
-def _uv_cache_dir() -> Path:
+def _uv_cache_dir(output_dir: Path) -> Path:
     """The cache folder uv really uses, so the profile allows writes to the right one.
 
     It is not always ``~/.cache/uv``: uv honors XDG_CACHE_HOME and its own settings, and on
     a Mac it keeps using ``~/Library/Caches/uv`` when that older folder exists. uv is asked
     from ``/`` on purpose. A generated project can carry its own ``cache-dir`` setting, and
     that must never decide which folder generated code may write to.
+
+    The sandboxed uv runs inside ``output_dir``, so a relative UV_CACHE_DIR means a folder
+    there, not one under the folder mcpforge was started from.
     """
     configured = os.environ.get("UV_CACHE_DIR")
     if configured:
-        return Path(configured).expanduser().resolve()
+        return (output_dir / configured).resolve()
     try:
         answer = subprocess.run(
             ["uv", "cache", "dir"], cwd="/", capture_output=True, text=True, timeout=10, check=True
@@ -35,25 +38,16 @@ def _uv_cache_dir() -> Path:
     return Path(answer).resolve()
 
 
-# macOS seatbelt profile: deny-default, allow only what's needed.
-# {output_dir} is replaced at runtime with the actual output directory.
-def _build_seatbelt_profile(output_dir: Path) -> str:
-    """Build a macOS seatbelt profile for sandboxing generated code execution.
-
-    Allows file writes to: output dir, uv cache, temp dirs.
-    Denies: network access.
-    """
-    uv_cache = str(_uv_cache_dir())
-    resolved_output = str(output_dir.resolve())
-
-    return f"""\
+# macOS seatbelt profile: deny-default, allow only what's needed. The two folders are
+# parameters, so a quote or a backslash in a path cannot change what the profile says.
+_SEATBELT_PROFILE = """\
 (version 1)
 (deny default)
 (allow file-read*)
 (allow file-write*
     (literal "/dev/null")
-    (subpath "{resolved_output}")
-    (subpath "{uv_cache}")
+    (subpath (param "OUTPUT_DIR"))
+    (subpath (param "UV_CACHE"))
     (subpath "/private/var/folders")
     (subpath "/var/folders")
     (subpath "/tmp")
@@ -82,8 +76,21 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     if _SANDBOX_DISABLED or sys.platform != "darwin":
         return cmd
 
-    profile = _build_seatbelt_profile(output_dir)
-    return ["sandbox-exec", "-p", profile, *cmd]
+    output = output_dir.resolve()
+    cache = _uv_cache_dir(output)
+    if Path.home().resolve().is_relative_to(cache):
+        # A cache setting this wide would open the whole home folder. Grant nothing extra.
+        cache = output
+    return [
+        "sandbox-exec",
+        "-p",
+        _SEATBELT_PROFILE,
+        "-D",
+        f"OUTPUT_DIR={output}",
+        "-D",
+        f"UV_CACHE={cache}",
+        *cmd,
+    ]
 
 
 def is_sandbox_enabled() -> bool:

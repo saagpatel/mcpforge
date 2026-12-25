@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,8 +47,8 @@ class TestSandboxedCommand:
         ):
             mock_sys.platform = "darwin"
             cmd = sandboxed_command(["uv", "run"], tmp_path)
-            profile = cmd[2]  # The -p argument
-            assert str(tmp_path.resolve()) in profile
+            assert '(subpath (param "OUTPUT_DIR"))' in cmd[2]  # The -p argument
+            assert f"OUTPUT_DIR={tmp_path.resolve()}" in cmd
 
     def test_profile_denies_network(self, tmp_path: Path):
         with (
@@ -81,19 +82,20 @@ class TestUvCacheDir:
             patch("mcpforge.sandbox.subprocess.run", return_value=answer) as run,
         ):
             mock_sys.platform = "darwin"
-            profile = sandboxed_command(["uv", "sync"], tmp_path / "server")[2]
-        assert f'(subpath "{reported.resolve()}")' in profile
+            command = sandboxed_command(["uv", "sync"], tmp_path / "server")
+        assert '(subpath (param "UV_CACHE"))' in command[2]
+        assert f"UV_CACHE={reported.resolve()}" in command
         assert run.call_args.kwargs["cwd"] == "/"
 
     def test_environment_setting_wins(self, tmp_path: Path, monkeypatch):
         monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "chosen"))
-        assert _uv_cache_dir() == (tmp_path / "chosen").resolve()
+        assert _uv_cache_dir(tmp_path / "server") == (tmp_path / "chosen").resolve()
 
     @pytest.mark.parametrize("failure", [FileNotFoundError(), subprocess.TimeoutExpired("uv", 10)])
     def test_falls_back_when_uv_does_not_answer(self, failure: Exception, monkeypatch):
         monkeypatch.delenv("UV_CACHE_DIR", raising=False)
         with patch("mcpforge.sandbox.subprocess.run", side_effect=failure):
-            assert _uv_cache_dir() == Path.home() / ".cache" / "uv"
+            assert _uv_cache_dir(Path("/server")) == Path.home() / ".cache" / "uv"
 
     @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
     def test_a_generated_project_cannot_choose_the_folder(self, tmp_path: Path, monkeypatch):
@@ -101,7 +103,52 @@ class TestUvCacheDir:
         wanted = tmp_path / "somewhere-private"
         (tmp_path / "uv.toml").write_text(f'cache-dir = "{wanted}"\n', encoding="utf-8")
         monkeypatch.chdir(tmp_path)
-        assert _uv_cache_dir() != wanted.resolve()
+        assert _uv_cache_dir(tmp_path) != wanted.resolve()
+
+    def test_a_relative_setting_never_opens_the_folder_mcpforge_was_started_from(
+        self, tmp_path: Path, monkeypatch
+    ):
+        launcher, server = tmp_path / "launcher", tmp_path / "server"
+        launcher.mkdir()
+        server.mkdir()
+        monkeypatch.chdir(launcher)
+        for setting in (".", "cache"):
+            monkeypatch.setenv("UV_CACHE_DIR", setting)
+            command = self._command_on_a_mac(["uv", "sync"], server)
+            assert f"UV_CACHE={(server / setting).resolve()}" in command
+            assert not any(str(launcher.resolve()) in part for part in command)
+
+    def test_a_cache_that_holds_the_home_folder_is_not_opened(self, tmp_path: Path, monkeypatch):
+        for setting in ("/", str(Path.home()), str(Path.home().parent)):
+            monkeypatch.setenv("UV_CACHE_DIR", setting)
+            command = self._command_on_a_mac(["uv", "sync"], tmp_path)
+            assert f"UV_CACHE={tmp_path.resolve()}" in command
+
+    @staticmethod
+    def _command_on_a_mac(command: list[str], output_dir: Path) -> list[str]:
+        with (
+            patch("mcpforge.sandbox._SANDBOX_DISABLED", False),
+            patch("mcpforge.sandbox.sys") as mock_sys,
+        ):
+            mock_sys.platform = "darwin"
+            return sandboxed_command(command, output_dir)
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="needs the macOS sandbox")
+    def test_the_real_sandbox_opens_exactly_the_named_folders(self, tmp_path: Path, monkeypatch):
+        # Outside every folder the profile always allows, such as the temporary ones.
+        area = Path(tempfile.mkdtemp(prefix=".mcpforge-sandbox-test-", dir=Path.home()))
+        try:
+            cache, server, other = area / 'ca"che\\n', area / 'ser"ver', area / "other"
+            for folder in (cache, server, other):
+                folder.mkdir()
+            monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+            for folder, allowed in ((cache, True), (server, True), (other, False)):
+                command = self._command_on_a_mac(["touch", str(folder / "written")], server)
+                result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                assert (result.returncode == 0) is allowed, (folder, result.stderr)
+                assert (folder / "written").exists() is allowed
+        finally:
+            shutil.rmtree(area)
 
     @pytest.mark.skipif(
         sys.platform != "darwin" or shutil.which("uv") is None, reason="needs a Mac with uv"
