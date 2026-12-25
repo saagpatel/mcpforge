@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -89,7 +90,7 @@ def test_doctor_reports_provider_capabilities(tmp_path: Path) -> None:
     with patch("mcpforge.doctor._command_version") as command_version:
         command_version.side_effect = lambda name, *args: {
             "name": name,
-            "ok": name in {"uv", "ruff", "pytest"},
+            "ok": name in {"uv", sys.executable},
             "path": f"/bin/{name}",
             "version": "test",
             "detail": "",
@@ -103,6 +104,25 @@ def test_doctor_reports_provider_capabilities(tmp_path: Path) -> None:
         for cap in result["provider"]["capabilities"]
     )
     assert "openai_api_key" in result
+
+
+def test_doctor_needs_no_ruff_or_pytest_on_path(tmp_path: Path) -> None:
+    def only_uv(name: str) -> str | None:
+        return name if name in {"uv", sys.executable} else None
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        assert command[0] == "uv" or command[1:] == ["-m", "ruff", "--version"]
+        return subprocess.CompletedProcess(command, 0, stdout="1.0", stderr="")
+
+    with (
+        patch("mcpforge.doctor.shutil.which", side_effect=only_uv),
+        patch("mcpforge.doctor.subprocess.run", side_effect=run),
+    ):
+        result = run_doctor(tmp_path)
+
+    found = {command["name"]: command["ok"] for command in result["commands"]}
+    assert found["ruff"] and not found["pytest"]
+    assert result["ok"] is True
 
 
 def test_command_version_reports_missing_command_without_lookup() -> None:

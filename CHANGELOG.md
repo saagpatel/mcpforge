@@ -20,10 +20,15 @@ change is that new servers and every bundled example now ask for
 - `mcpforge contracts pagination-example` writes an installable example server
   for cursor, offset or page-token pagination. Three of them are committed under
   [examples/pagination](examples/pagination/).
-- Deterministic failure semantics for generated servers: timeouts, cancellation
-  and cleanup behave the same way in Python and TypeScript. Failure artifacts are
-  opt-in, and failed tool results set `isError` while keeping their structured
-  envelope. Incomplete outcomes stay normal results.
+- Failure contracts for generated Python servers: defined behaviour for timeouts,
+  cancellation and cleanup, in `failure_contracts.json` and `failure_runtime.py`.
+  They are written when a tool declares a failure contract or pagination. An OpenAPI
+  operation with a recognised pagination parameter (`cursor`, `page_token`, `offset`
+  and similar) gets them without asking, and its tools then return a `status`,
+  `failure` and `items` envelope instead of the raw upstream response. Failed results
+  set `isError` and keep the envelope; incomplete outcomes stay normal results.
+  Generated TypeScript servers don't have this; a TypeScript version of the runtime
+  is used by `mcpforge contracts fixtures` only.
 - A no-execute forge receipt for SafeForge, which also records the runtime
   inputs it was built from.
 - `scripts/stranger_test.sh`: installs mcpforge into an empty temporary folder
@@ -36,7 +41,14 @@ change is that new servers and every bundled example now ask for
 ### Changed
 
 - FastMCP is now `>=3.4.10,<4` in the package, both generated-project templates,
-  `fastmcp.json`, and every example. The lock file changed only for this.
+  `fastmcp.json`, and every example.
+- Generated servers listen at other paths. `fastmcp.json` names `/mcp` instead of
+  `/mcp/`, and servers with the SSE transport use `/sse` instead of `/mcp`, in
+  `config.json` too. Update client settings when you regenerate a server.
+- TypeScript generation with a transport other than stdio is refused. It used to go
+  on although the generated server only speaks stdio.
+- The MCP server's `validate` tool installs the project's dependencies first
+  (`uv sync`, outside the sandbox).
 - `mcpforge inspect` lists every function under a decorator called `tool`, on any
   object. `tools.unsure` holds the names it cannot settle from the decorator, and
   `tools.parse_error` says why a file could not be parsed.
@@ -67,7 +79,9 @@ change is that new servers and every bundled example now ask for
 - The MCP server reports the mcpforge version at initialization and checks
   language, template, transport and profile choices before planning. Relative
   paths resolve from the configured workspace.
-- `mcpforge doctor --json` exits 1 when a prerequisite check fails.
+- `mcpforge doctor --json` exits 1 when a prerequisite check fails. `doctor` checks
+  the `ruff` that comes with mcpforge instead of one on `PATH`, and no longer needs a
+  `pytest` on `PATH`, because every generated project installs its own.
 - TypeScript `--no-execute` and MCP `no_execute` write files without installing,
   type checking or running tests, and say so.
 - A generator's own cleanup is no longer interrupted by a timeout or
@@ -77,9 +91,9 @@ change is that new servers and every bundled example now ask for
 - Validation works on Macs where uv keeps its cache outside the project: the
   sandboxed import check and tests use a cache inside the project folder, so valid
   servers are no longer reported as invalid.
-- `ruff` is now a runtime dependency. Validation runs it through the installed
-  interpreter, so a plain install reported every generated server (including the
-  demo) as failing lint.
+- `ruff` is now a runtime dependency, and validation runs it through the installed
+  interpreter. A plain install crashed in validation, the demo included, when no
+  `ruff` was on `PATH`.
 - The installed `mcpforge version` now matches the package version. The 0.3.4
   wheel printed 0.3.3.
 

@@ -38,6 +38,12 @@ def _command_version(command: str, *args: str) -> dict[str, Any]:
     }
 
 
+def _bundled_ruff() -> dict[str, Any]:
+    """Check ruff the way validation runs it: from mcpforge's own environment, not PATH."""
+    result = _command_version(sys.executable, "-m", "ruff", "--version")
+    return {**result, "name": "ruff"}
+
+
 def _package_version(package: str) -> str:
     try:
         return version(package)
@@ -64,7 +70,7 @@ def run_doctor(workspace: Path | None = None) -> dict[str, Any]:
     workspace_path = workspace or Path.cwd()
     commands = [
         _command_version("uv", "--version"),
-        _command_version("ruff", "--version"),
+        _bundled_ruff(),
         _command_version("pytest", "--version"),
         _command_version("node", "--version"),
         _command_version("npm", "--version"),
@@ -95,7 +101,8 @@ def run_doctor(workspace: Path | None = None) -> dict[str, Any]:
             "capabilities": list_provider_capabilities(),
         },
     }
-    required_command_names = {"uv", "ruff", "pytest"}
+    # Not pytest: every generated project installs its own.
+    required_command_names = {"uv", "ruff"}
     required_commands_ok = all(
         command["ok"] for command in commands if command["name"] in required_command_names
     )
