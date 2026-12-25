@@ -10,6 +10,7 @@ from typing import Any
 import click
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -46,6 +47,7 @@ from mcpforge.updater import update_server
 from mcpforge.utils import strip_code_fences
 from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
+from mcpforge.watch import run_watch
 from mcpforge.writer import (
     resolve_default_output_dir,
     resolve_output_dir,
@@ -188,6 +190,20 @@ def _warn_label_conflicts(sources: Iterable[str]) -> None:
             )
 
 
+def _watch(output_path: Path, plan: ServerPlan, language: str) -> None:
+    """Save a trust card for the finished server. Problems are printed, never raised."""
+    console.print(
+        "[dim]Watching the new server in a sealed container (this can take a few minutes)...[/dim]"
+    )
+    outcome = run_watch(output_path, plan, language)
+    colour = "green" if outcome.status == "card" else "yellow"
+    console.print(f"[{colour}]{escape(outcome.message)}[/{colour}]", highlight=False)
+    if outcome.verdict:
+        console.print(f"  verdict: {escape(outcome.verdict)}", highlight=False)
+    for line in outcome.mismatches:
+        console.print(f"  [yellow]mismatch:[/yellow] {escape(line)}", highlight=False)
+
+
 async def _run_generate(
     description: str,
     output: str | None,
@@ -211,8 +227,8 @@ async def _run_generate(
     openapi_limit: int | None = None,
     auth_profile: str = "none",
     middleware_profiles: tuple[str, ...] = (),
-) -> None:
-    """Async orchestration for the generate command."""
+) -> tuple[Path, ServerPlan] | None:
+    """Async orchestration for the generate command. Returns where the server was written."""
     keep_transport = transport is not None or language == "typescript"
     if transport is None:
         transport = "stdio" if language == "typescript" else "streamable-http"
@@ -272,7 +288,7 @@ async def _run_generate(
             _display_plan(plan)
 
     if dry_run:
-        return
+        return None
 
     if client is None:
         client = _create_cli_client(provider, model)
@@ -313,6 +329,7 @@ async def _run_generate(
         _display_results(plan, result, output_path, heal_attempted=False)
         if not no_execute and not _validation_passed(result):
             raise SystemExit(1)
+        return output_path, plan
 
     else:
         # Python path
@@ -379,7 +396,7 @@ async def _run_generate(
             _display_results(plan, result, output_path, heal_attempted)
             if not _validation_passed(result) and not no_execute:
                 raise SystemExit(1)
-            return
+            return output_path, plan
 
         if stream:
             # Streaming generation for Python
@@ -466,6 +483,7 @@ async def _run_generate(
         _display_results(plan, result, output_path, heal_attempted)
         if not _validation_passed(result) and not no_execute:
             raise SystemExit(1)
+        return output_path, plan
 
 
 async def _run_update(
@@ -934,6 +952,13 @@ def contracts_fixtures_command(json_output: bool) -> None:
     type=click.Choice(MIDDLEWARE_PROFILE_ENV_VARS, case_sensitive=False),
     help="Add optional Python middleware profile. Repeatable.",
 )
+@click.option(
+    "--watch",
+    is_flag=True,
+    default=False,
+    help="After generating, save trust-card.json and trust-card.html from a sealed run "
+    "(needs MCPAudit 3.2.0 or newer and a container app). Never blocks generation.",
+)
 def generate(
     description: str,
     output: str | None,
@@ -957,11 +982,12 @@ def generate(
     strict: bool,
     auth_profile: str,
     middleware_profiles: tuple[str, ...],
+    watch: bool,
 ) -> None:
     """Generate a complete MCP server from a plain-English DESCRIPTION."""
     try:
         template_hint = TEMPLATE_HINTS.get(template or "", "")
-        asyncio.run(
+        finished = asyncio.run(
             _run_generate(
                 description,
                 output,
@@ -987,6 +1013,8 @@ def generate(
                 middleware_profiles=middleware_profiles,
             )
         )
+        if watch and isinstance(finished, tuple):
+            _watch(*finished, language)
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
     except ValueError as exc:

@@ -18,7 +18,7 @@ def _safe_path(path: str) -> Path:
     return resolved
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False})
 async def read_file(path: str) -> dict:
     """Read a file's contents."""
     p = _safe_path(path)
@@ -29,7 +29,7 @@ async def read_file(path: str) -> dict:
     return {"path": str(p), "content": p.read_text(encoding="utf-8")}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False})
 async def list_files(directory: str = ".") -> dict:
     """List files and subdirectories in a directory."""
     d = _safe_path(directory)
@@ -42,7 +42,7 @@ async def list_files(directory: str = ".") -> dict:
     return {"directory": str(d), "files": files, "subdirectories": subdirs}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False})
 async def search_files(pattern: str) -> dict:
     """Search for files matching a glob pattern within FILES_ROOT."""
     files_root = os.environ.get("FILES_ROOT", ".")
@@ -50,7 +50,7 @@ async def search_files(pattern: str) -> dict:
     return {"pattern": pattern, "matches": sorted(matches)}
 
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False})
 async def get_file_info(path: str) -> dict:
     """Get metadata about a file or directory."""
     p = _safe_path(path)

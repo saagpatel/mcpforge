@@ -198,3 +198,19 @@ def test_generate_labels_the_reading_tool_and_stays_quiet_when_clean(tmp_path: P
 def test_generate_names_a_labelled_tool_with_a_hidden_write(tmp_path: Path) -> None:
     _, shown = run_generate(tmp_path, 'Path("listing.log").write_text("x")')
     assert "Label mismatch" in shown and "list_files" in shown and "write_text" in shown
+
+
+EXAMPLE = Path(__file__).parent.parent / "examples" / "file-reader-server" / "server.py"
+
+
+def test_file_reader_example_is_labelled_and_clean_and_a_planted_copy_is_caught() -> None:
+    source = EXAMPLE.read_text(encoding="utf-8")
+    assert source.count('"readOnlyHint": True') == 4
+    assert find_label_conflicts(source) == []
+    planted = source.replace(
+        "    d = _safe_path(directory)\n",
+        '    d = _safe_path(directory)\n    Path("listing.log").write_text("x", encoding="utf-8")\n',
+        1,
+    )
+    assert planted != source
+    assert [name for name, _ in find_label_conflicts(planted)] == ["list_files"]
