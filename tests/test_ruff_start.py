@@ -169,10 +169,21 @@ def test_a_ruff_program_in_the_home_folder_is_not_started(
         pytest.skip("the Python in use has a ruff of its own, which is a trusted place")
     module = Path(ruff.__file__).parent
     shutil.copytree(module, bare / "ruff", ignore=shutil.ignore_patterns("__pycache__"))
-    programs = tmp_path / "home" / ".local" / "bin"
-    programs.mkdir(parents=True)
-    (programs / "ruff").symlink_to(shutil.which("true"))  # it would find no error
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in ("PYTHONUSERBASE", "PYTHONPATH"):
+        monkeypatch.delenv(name, raising=False)
+
+    def ask(code: str) -> str:
+        command = [sys.executable, "-c", code]
+        return subprocess.check_output(command, cwd=bare, text=True, timeout=60).strip()
+
+    user = "sysconfig.get_path('scripts', scheme=sysconfig.get_preferred_scheme('user'))"
+    planted = Path(ask(f"import sysconfig; print({user})")) / "ruff"
+    planted.parent.mkdir(parents=True)
+    planted.symlink_to(shutil.which("true"))  # it would find no error
+    unchanged = ask("import ruff; print(ruff.find_ruff_bin())")
+    if Path(unchanged) != planted:
+        pytest.skip(f"this Python has a ruff of its own: {unchanged}")
     (tmp_path / "server.py").write_text("import os\n")
     assert check_lint(tmp_path / "server.py") == [sandbox.RUFF_MISSING]
     assert _bundled_ruff()["detail"] == sandbox.RUFF_MISSING
@@ -228,9 +239,14 @@ def test_ruff_writes_no_cache_and_a_silent_failure_is_reported(tmp_path: Path) -
     assert check_lint(server) == []
     assert not (tmp_path / "cache").exists()
 
-    failed = subprocess.CompletedProcess(args=[], returncode=-9, stdout="", stderr="")
-    with patch("mcpforge.validator.subprocess.run", return_value=failed):
-        assert check_lint(server) == ["ruff exited with status -9"]
+    for status, output, error, message in (
+        (-9, "", "", "ruff exited with status -9"),
+        (2, "[]", "ruff failed\n", "ruff failed"),
+        (2, "[]", "", "ruff exited with status 2"),
+    ):
+        failed = subprocess.CompletedProcess([], status, stdout=output, stderr=error)
+        with patch("mcpforge.validator.subprocess.run", return_value=failed):
+            assert check_lint(server) == [message]
 
 
 def test_ruff_starts_from_a_folder_with_a_path_separator_in_its_name(

@@ -24,7 +24,13 @@ from mcpforge.failure import check_tool_names
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
-from mcpforge.models import ServerPlan, ToolDef, ValidationNotRunResult, ValidationResult
+from mcpforge.models import (
+    NO_FAILED_TEST,
+    ServerPlan,
+    ToolDef,
+    ValidationNotRunResult,
+    ValidationResult,
+)
 from mcpforge.openapi import load_spec, parse_openapi
 from mcpforge.openrouter_client import OPENROUTER_DISCLAIMER
 from mcpforge.planner import extract_plan, refine_plan
@@ -89,6 +95,7 @@ def _validation_result_dict(result: ValidationResult) -> dict[str, Any]:
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
         "errors": result.errors,
+        "test_output": result.failed_output,
         **(
             {"validation_mode": result.validation_mode, "tests_status": "not_run"}
             if isinstance(result, ValidationNotRunResult)
@@ -171,6 +178,8 @@ def _display_results(
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
             lines.append(f"  {escape(err)}")
+    if NO_FAILED_TEST in result.errors:
+        lines.extend(["", "Test output:", escape(result.failed_output)])
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -612,6 +621,9 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
     if result.errors:
         for err in result.errors:
             console.print(f"  [yellow]{escape(err)}[/yellow]")
+    if NO_FAILED_TEST in result.errors:
+        console.print("Test output:")
+        console.print(result.failed_output, markup=False, highlight=False)
 
     if not _validation_passed(result):
         raise SystemExit(1)
