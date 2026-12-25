@@ -1,6 +1,7 @@
 """Tests for mcpforge discovery module."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,7 @@ class TestFindServers:
             ("config.json", b"[1]"),
             ("config.json", b"// a comment\n{}"),
             ("config.json", b"\xff"),
+            ("config.json", b'{"a":' * 100_000),
             ("server.py", b"\xff"),
         ],
     )
@@ -81,6 +83,15 @@ class TestFindServers:
 
         assert [server.name for server in find_servers(tmp_path)] == ["good"]
         assert f"Skipped {other}: " in caplog.text
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+    def test_a_pipe_is_skipped_without_waiting(self, tmp_path):
+        _make_python_server(tmp_path, "good")
+        other = _make_python_server(tmp_path, "other")
+        (other / "config.json").unlink()
+        os.mkfifo(other / "config.json")
+
+        assert [server.name for server in find_servers(tmp_path)] == ["good"]
 
     def test_ignores_dir_without_server_file(self, tmp_path):
         d = tmp_path / "incomplete"

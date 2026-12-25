@@ -10,11 +10,13 @@ from typing import Any
 
 def read_optional_json_object(path: Path, *, validate_mcp_servers: bool = False) -> dict[str, Any]:
     """Read a project config, allowing a missing file but reporting unusable content."""
+    if path.exists() and not path.is_file():  # reading a pipe would wait forever
+        raise ValueError(f"Invalid {path}: not a regular file")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RecursionError) as exc:
         raise ValueError(f"Cannot read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"Invalid {path}: expected a JSON object")
