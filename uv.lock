@@ -373,6 +373,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "rich" },
+    { name = "ruff" },
 ]
 
 [package.dev-dependencies]
@@ -392,6 +393,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rich", specifier = ">=15.0.0" },
+    { name = "ruff", specifier = ">=0.15.10" },
 ]
 
 [package.metadata.requires-dev]

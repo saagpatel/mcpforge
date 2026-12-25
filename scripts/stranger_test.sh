@@ -26,6 +26,11 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/mcpforge-stranger.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 
+# A stranger has no ruff, node or other tools from the author's machine: keep
+# only uv and the system directories on PATH.
+UV_DIR="$(dirname "$(command -v uv)")"
+export PATH="$UV_DIR:/usr/bin:/bin:/usr/sbin:/sbin"
+
 # No provider keys: the demo must not need one and must not make a paid call.
 unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY OPENWEATHER_API_KEY
 

@@ -75,6 +75,9 @@ change is that new servers and every bundled example now ask for
   cancellation.
 - The interactive OpenAPI flow creates its client before refinement.
 - The reproducibility checker reports build failures with exit code 2.
+- `ruff` is now a runtime dependency. Validation runs it through the installed
+  interpreter, so a plain install reported every generated server (including the
+  demo) as failing lint.
 - The installed `mcpforge version` now matches the package version. The 0.3.4
   wheel printed 0.3.3.
 
