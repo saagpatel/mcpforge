@@ -79,6 +79,7 @@ def test_uv_runs_in_the_sandbox_wherever_the_users_cache_is():
     # uv settings of whoever runs the tests must not reach uv: one of them could point it at
     # an environment outside this folder.
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "VIRTUAL_ENV"))}
+    clean["UV_NO_CONFIG"] = "1"
     # Outside the temp folders, which every sandboxed command may write to.
     with tempfile.TemporaryDirectory(prefix=".mcpforge-test-", dir=Path.home()) as name:
         area = Path(name).resolve()
@@ -91,17 +92,20 @@ def test_uv_runs_in_the_sandbox_wherever_the_users_cache_is():
         )
         setup = ["uv", "venv", "--quiet", str(project / ".venv")]
         subprocess.run(setup, cwd=project, env=clean, check=True, timeout=60)
-        with patch("mcpforge.sandbox._SANDBOX_DISABLED", False):
-            command = sandboxed_command([*UV_RUN, "python", "-c", "print('ran')"], project)
-            write = sandboxed_command(["touch", str(users_cache / "written")], project)
-        for setting in ({}, {"UV_CACHE_DIR": str(users_cache)}, {"XDG_CACHE_HOME": str(area)}):
-            env = {**clean, **setting}
-            result = subprocess.run(
-                command, cwd=project, env=env, capture_output=True, text=True, timeout=60
+
+        def run(*command: str) -> subprocess.CompletedProcess[str]:
+            with patch("mcpforge.sandbox._SANDBOX_DISABLED", False):
+                sandboxed = sandboxed_command(list(command), project)
+            return subprocess.run(
+                sandboxed, cwd=project, capture_output=True, text=True, timeout=60
             )
-            assert (result.returncode, result.stdout) == (0, "ran\n"), result.stderr
-        denied = subprocess.run(write, cwd=project, env=clean, capture_output=True, timeout=60)
-        assert denied.returncode != 0
+
+        for setting in ({}, {"UV_CACHE_DIR": str(users_cache)}, {"XDG_CACHE_HOME": str(area)}):
+            # The sandbox rules are written under the same settings that uv runs with.
+            with patch.dict(os.environ, {**clean, **setting}, clear=True):
+                result = run(*UV_RUN, "python", "-c", "print('ran')")
+                assert (result.returncode, result.stdout) == (0, "ran\n"), result.stderr
+                assert run("touch", str(users_cache / "written")).returncode != 0
         assert list(users_cache.iterdir()) == []
 
 
