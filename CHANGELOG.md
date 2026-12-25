@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The command line prints names, paths and messages as they are. Square brackets in them
+  could end it with an error of its own, and control characters reached the terminal.
+  Not covered: Unicode line separators and bidirectional marks are printed unchanged, and
+  Rich's own `Text` objects lose a few control characters (bell, backspace) before the
+  filter sees them. Python's own report of an unexpected error is not covered either.
+
 ## [0.4.1] - 2026-12-25
 
 The first published release after 0.3.4. It contains the `.env` fix and what is listed
