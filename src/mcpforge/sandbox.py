@@ -8,7 +8,7 @@ run generated code without sandboxing. Controlled by environment:
 import os
 import site
 import sys
-from pathlib import Path
+from pathlib import Path, PurePath
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
@@ -87,9 +87,15 @@ def ruff_command(*args: str) -> list[str]:
     without running their .pth files; not if their path is relative to the current folder.
     Which ruff program the module picks is its own choice."""
     own_folder = str(Path(__file__).resolve().parent.parent)
-    users = site.getusersitepackages() if site.ENABLE_USER_SITE else ""
-    users = users if os.path.isabs(users) else own_folder
+    users = _users_packages() or own_folder
     return [sys.executable, "-I", "-c", _RUN_RUFF, own_folder, users, *args]
+
+
+def _users_packages(kind: type[PurePath] = PurePath) -> str:
+    """The user's own packages, if there are any and their path is a full one."""
+    # os.path.isabs is not enough: on Windows with Python 3.12 it takes a path without a drive.
+    users = site.getusersitepackages() if site.ENABLE_USER_SITE else ""
+    return users if kind(users).is_absolute() else ""
 
 
 # What ruff needs to find the user's own configuration, and to start. Everything else stays

@@ -300,6 +300,7 @@ async def validate(server_path: str) -> dict:
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
         "errors": result.errors,
+        "test_output": result.failed_output,
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run")
