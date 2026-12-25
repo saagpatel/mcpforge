@@ -9,9 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
-  instead of `Remote MCP Ready`.
-- `--openapi-limit` must be at least 1.
 - Python validation chooses one environment and runs the import check and the tests with
   its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
   reported; a `pytest` from elsewhere could run before. The result names the
