@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 
+from mcpforge.cli import cli
 from mcpforge.doctor import _command_version, _package_version, _workspace_writable, run_doctor
 from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
@@ -251,6 +253,7 @@ def test_inspect_safeforge_tool():
     assert inspect_server(Path("src/mcpforge/safeforge_assets"))["tools"] == {
         "names": ["echo"],
         "count": 1,
+        "unsure": [],
     }
 
 
@@ -275,7 +278,57 @@ def test_inspect_safeforge_tool():
 )
 def test_inspect_registered_tool_name(tmp_path, arguments, expected):
     (tmp_path / "server.py").write_text(f"@mcp.tool({arguments})\ndef internal(): pass\n")
-    assert inspect_server(tmp_path)["tools"] == {"names": [expected], "count": 1}
+    tools = inspect_server(tmp_path)["tools"]
+    assert (tools["names"], tools["count"]) == ([expected], 1)
+
+
+@pytest.mark.parametrize(
+    ("source", "names", "unsure"),
+    [
+        ("@mcp.tool\ndef f(): pass", ["f"], []),
+        ("@tool\nasync def f(): pass", ["f"], []),
+        ("@app.server.tool()\ndef f(): pass", ["f"], []),
+        ("@mcp.tool('a')\ndef f(): pass", ["a"], []),
+        ("@mcp.tool(name='a', tags={'x'})\n@wrap\ndef f(): pass", ["a"], []),
+        ("@wrap\n@mcp.tool\ndef f(): pass", ["f"], []),
+        ("class C:\n    @staticmethod\n    @mcp.tool\n    def f(): pass", ["f"], []),
+        ("@mcp.tool\ndef f(): pass\n@mcp.tool\ndef g(): pass", ["f", "g"], []),
+        ("@mcp.tool\n@wrap\ndef f(): pass", ["f"], ["f"]),
+        ("@mcp.tool(name=NAME)\ndef f(): pass", ["f"], ["f"]),
+        ("@mcp.tool(**options)\ndef f(): pass", ["f"], ["f"]),
+        ("@mcp.tool('a', **options)\ndef f(): pass", ["a"], ["a"]),
+        ("@mcp.tool(None, name='a')\ndef f(): pass", ["a"], ["a"]),
+        ("@mcp.tool(*names)\ndef f(): pass", ["f"], ["f"]),
+        ("@mcp.tool(name='')\ndef f(): pass", ["f"], ["f"]),
+        ("@mcp.tool()()\ndef f(): pass", ["f"], ["f"]),
+        ("@mcp.resource('x://y')\ndef f(): pass", [], []),
+    ],
+)
+def test_inspect_lists_functions_under_a_tool_decorator(tmp_path, source, names, unsure):
+    (tmp_path / "server.py").write_text(source + "\n")
+    tools = inspect_server(tmp_path)["tools"]
+    assert tools == {"count": len(names), "names": names, "unsure": unsure}
+
+
+def test_inspect_keeps_warnings_about_the_source_to_itself(tmp_path, recwarn):
+    (tmp_path / "server.py").write_text("re.compile('\\d')\n@mcp.tool\ndef f(): pass\n")
+    assert inspect_server(tmp_path)["tools"]["names"] == ["f"]
+    assert list(recwarn) == []
+
+
+def test_inspect_table_prints_tool_names_as_written(tmp_path):
+    (tmp_path / "server.py").write_text("@mcp.tool(name='x[/y]')\ndef f(): pass\n")
+    result = CliRunner().invoke(cli, ["inspect", str(tmp_path)], env={"COLUMNS": "120"})
+    assert result.exit_code == 0, result.output
+    assert "1 (x[/y])" in result.output
+
+
+def test_inspect_says_when_the_file_does_not_parse(tmp_path, recwarn):
+    (tmp_path / "server.py").write_text("@mcp.tool(description='\\d')\ndef f(): pass\nif (\n")
+    tools = inspect_server(tmp_path)["tools"]
+    assert (tools["names"], tools["unsure"]) == (["f"], ["f"])
+    assert "never closed" in tools["parse_error"]
+    assert list(recwarn) == []
 
 
 def test_inspect_tool_with_newer_python_syntax(tmp_path):
@@ -283,7 +336,7 @@ def test_inspect_tool_with_newer_python_syntax(tmp_path):
     (tmp_path / "server.py").write_text(
         "type Rows[T = int] = list[T]\n@mcp.tool()\nasync def rows() -> Rows: pass\n"
     )
-    assert inspect_server(tmp_path)["tools"] == {"names": ["rows"], "count": 1}
+    assert inspect_server(tmp_path)["tools"]["names"] == ["rows"]
 
 
 def test_inspect_utf8_bom_server(tmp_path):
@@ -291,7 +344,7 @@ def test_inspect_utf8_bom_server(tmp_path):
         "@mcp.tool\ndef ping(): pass\n",
         encoding="utf-8-sig",
     )
-    assert inspect_server(tmp_path)["tools"] == {"names": ["ping"], "count": 1}
+    assert inspect_server(tmp_path)["tools"]["names"] == ["ping"]
 
 
 @pytest.mark.parametrize(("transport", "remote"), [("sse", True), ("stdio", False)])
@@ -309,7 +362,7 @@ def test_inspect_does_not_apply_mcpservers_check_to_fastmcp_json(tmp_path):
     (tmp_path / "fastmcp.json").write_text('{"mcpServers": []}')
     (tmp_path / "server.py").write_text("@mcp.tool\ndef tool(): pass\n")
 
-    assert inspect_server(tmp_path)["tools"] == {"names": ["tool"], "count": 1}
+    assert inspect_server(tmp_path)["tools"]["names"] == ["tool"]
 
 
 @pytest.mark.parametrize("deployment", [{"path": "/mcp"}, {"transport": None, "path": "/mcp"}])
