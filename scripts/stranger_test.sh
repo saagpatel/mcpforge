@@ -54,8 +54,9 @@ uv pip install --quiet --python venv/bin/python "$TARGET"
 echo "== mcpforge version, which has to be the installed package's"
 venv/bin/mcpforge version
 installed="$(venv/bin/python -c "import importlib.metadata as m; print(m.version('$PKG'))")"
-venv/bin/python -c "import mcpforge, sys; sys.exit(mcpforge.__version__ != '$installed')" ||
-  { echo "mcpforge does not say it is $installed" >&2; exit 1; }
+said="$(venv/bin/mcpforge version --json | venv/bin/python -c "import json, sys; print(json.load(sys.stdin)['version'])")"
+[ "$said" = "$installed" ] ||
+  { echo "mcpforge says it is $said, but $installed is installed" >&2; exit 1; }
 
 echo "== demo (offline, no key)"
 venv/bin/mcpforge demo --output weather-server
