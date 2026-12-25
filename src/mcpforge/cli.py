@@ -192,11 +192,15 @@ def _warn_label_conflicts(sources: Iterable[str]) -> None:
 
 def _watch(output_path: Path, plan: ServerPlan, language: str) -> None:
     """Save a trust card for the finished server. Problems are printed, never raised."""
-    console.print(
-        "[dim]Watching the new server in a sealed container (this can take a few minutes)...[/dim]"
+    console.print("[dim]Watching the new server in a sealed container (a few minutes)...[/dim]")
+    try:
+        outcome = run_watch(output_path, plan, language)
+    except Exception as exc:  # noqa: BLE001 - generation already succeeded; report and carry on
+        console.print(f"[yellow]No card was made: {escape(type(exc).__name__)}.[/yellow]")
+        return
+    colour = {"no_mismatches_observed": "green", "do_not_install": "red"}.get(
+        outcome.verdict or "", "yellow"
     )
-    outcome = run_watch(output_path, plan, language)
-    colour = "green" if outcome.status == "card" else "yellow"
     console.print(f"[{colour}]{escape(outcome.message)}[/{colour}]", highlight=False)
     if outcome.verdict:
         console.print(f"  verdict: {escape(outcome.verdict)}", highlight=False)
@@ -1019,7 +1023,12 @@ def generate(
                 middleware_profiles=middleware_profiles,
             )
         )
-        if watch and isinstance(finished, tuple):
+        if watch and no_execute:
+            console.print(
+                "[yellow]--watch was skipped: it runs the generated server, and --no-execute "
+                "asks for no execution.[/yellow]"
+            )
+        elif watch and isinstance(finished, tuple):
             _watch(*finished, language)
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")

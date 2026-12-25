@@ -8,7 +8,10 @@ A clean card is evidence, not proof of safety.
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +28,12 @@ INSTALL_HINT = f"uv tool install 'mcp-audits>={MIN_TEXT}'"
 CARD_JSON = "trust-card.json"
 CARD_HTML = "trust-card.html"
 NOT_PROOF = "A clean card is evidence, not proof of safety."
-_KEYISH = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH)", re.IGNORECASE)
+_KEYISH = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH|WEBHOOK|DSN|DATABASE_URL"
+    r"|CONN(ECTION)?_?(STRING|URL))|(^|_)(PAT|BEARER)(_|$)",
+    re.IGNORECASE,
+)
+_VERDICTS = frozenset({"no_mismatches_observed", "review", "do_not_install", "incomplete"})
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
@@ -85,18 +93,47 @@ def container_running(binary: str = "docker", run: Run = subprocess.run) -> bool
     return result.returncode == 0
 
 
-def _summarize(card_text: str) -> tuple[str | None, list[str]]:
-    import json
+def _read_card(path: Path) -> tuple[str, str, list[str]]:
+    """The card text, its verdict and its mismatch lines. ValueError when it is not a trust card."""
+    text = path.read_text(encoding="utf-8")
+    card = json.loads(text)
+    if not isinstance(card, dict) or not str(card.get("schema", "")).startswith(
+        "mcp-audit.trust-card/"
+    ):
+        raise ValueError("the file is not an mcp-audit trust card")
+    verdict = card.get("verdict")
+    if verdict not in _VERDICTS:
+        raise ValueError("the card has no known verdict")
+    found = []
+    for m in card.get("mismatches") or []:
+        tool = f"[{m['tool']}] " if m.get("tool") else ""
+        found.append(f"{m.get('rule', '?')} {tool}{m.get('summary', '')}")
+    return text, verdict, found
 
+
+def _remove_stale(project: Path) -> None:
+    """An older card would describe code that was just replaced."""
+    for name in (CARD_JSON, CARD_HTML):
+        old = project / name
+        if old.is_symlink() or old.is_file():
+            old.unlink()
+
+
+def _save(project: Path, text: str, page: str) -> list[Path]:
+    saved: list[Path] = []
+    staged: list[tuple[Path, Path]] = []
     try:
-        card = json.loads(card_text)
-        found = []
-        for m in card.get("mismatches", []):
-            tool = f"[{m['tool']}] " if m.get("tool") else ""
-            found.append(f"{m.get('rule', '?')} {tool}{m.get('summary', '')}")
-        return card.get("verdict"), found
-    except (ValueError, AttributeError, TypeError):
-        return None, []
+        for name, body in ((CARD_JSON, text), (CARD_HTML, page)):
+            temp = project / f".{name}.tmp"
+            temp.write_text(body, encoding="utf-8")
+            staged.append((temp, project / name))
+        for temp, final in staged:
+            os.replace(temp, final)
+            saved.append(final)
+    finally:
+        for temp, _ in staged:
+            temp.unlink(missing_ok=True)
+    return saved
 
 
 def run_watch(
@@ -108,10 +145,14 @@ def run_watch(
     run: Run = subprocess.run,
 ) -> WatchOutcome:
     """Make `trust-card.json` and `trust-card.html` beside the code, or say why not."""
-    if language != "python":
+    try:
+        _remove_stale(project)
+    except OSError:
         return WatchOutcome(
-            "no_card", "No card was made: only Python projects are supported by --watch."
+            "no_card", "No card was made: an older trust card could not be removed."
         )
+    if language != "python":
+        return WatchOutcome("no_card", "No card was made: --watch supports Python projects only.")
     keys = needs_real_keys(plan)
     if keys:
         return WatchOutcome(
@@ -126,32 +167,44 @@ def run_watch(
         return WatchOutcome(
             "no_card",
             "No card was made: no container app is running. Start Docker Desktop, colima "
-            f"or OrbStack, then run: mcp-audit trust local:{project}",
+            f"or OrbStack, then run: mcp-audit trust local:{shlex.quote(str(project))} "
+            "(the card is saved in ./mcp-audit-trust).",
         )
-    with tempfile.TemporaryDirectory(prefix="mcpforge-watch-") as scratch:
-        try:
-            result = run(
-                [binary, "trust", f"local:{project}", "--out", scratch],
-                capture_output=True,
-                text=True,
-                timeout=1800,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            return WatchOutcome(
-                "no_card", f"No card was made: mcp-audit did not finish ({type(exc).__name__})."
-            )
-        card, page = Path(scratch) / "card.json", Path(scratch) / "card.html"
-        if not card.is_file() or not page.is_file():
-            tail = (result.stderr or result.stdout).strip().splitlines()[-2:]
-            return WatchOutcome(
-                "no_card", "No card was made: mcp-audit reported: " + " | ".join(tail)
-            )
-        text = card.read_text(encoding="utf-8")
-        saved = [project / CARD_JSON, project / CARD_HTML]
-        saved[0].write_text(text, encoding="utf-8")
-        saved[1].write_text(page.read_text(encoding="utf-8"), encoding="utf-8")
-    verdict, found = _summarize(text)
+    try:
+        with tempfile.TemporaryDirectory(prefix="mcpforge-watch-") as scratch:
+            try:
+                result = run(
+                    [binary, "trust", f"local:{project}", "--out", scratch],
+                    capture_output=True,
+                    text=True,
+                    timeout=1800,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return WatchOutcome(
+                    "no_card",
+                    "No card was made: mcp-audit took too long. Leftover containers, if any, carry "
+                    "the label io.mcp-audit.trust=1 "
+                    "(docker ps --filter label=io.mcp-audit.trust=1).",
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                return WatchOutcome(
+                    "no_card", f"No card was made: mcp-audit did not finish ({type(exc).__name__})."
+                )
+            card, page = Path(scratch) / "card.json", Path(scratch) / "card.html"
+            if result.returncode not in {0, 1, 3} or not card.is_file() or not page.is_file():
+                tail = (result.stderr or result.stdout or "").strip().splitlines()[-2:]
+                reported = " | ".join(tail) or f"exit code {result.returncode}"
+                return WatchOutcome("no_card", f"No card was made: mcp-audit reported: {reported}")
+            try:
+                text, verdict, found = _read_card(card)
+                saved = _save(project, text, page.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                return WatchOutcome(
+                    "no_card", f"No card was made: the result could not be used ({exc})."
+                )
+    except OSError as exc:
+        return WatchOutcome("no_card", f"No card was made: {type(exc).__name__}.")
     return WatchOutcome(
         "card",
         f"Trust card saved: {saved[0].name} and {saved[1].name}. {NOT_PROOF}",
