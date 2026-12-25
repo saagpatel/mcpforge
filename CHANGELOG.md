@@ -77,6 +77,9 @@ under 0.4.0, without two unfinished parts (see Removed).
   0.3.4 has the same problem: `pip install "anthropic<1"` in its environment helps there.
 - Validation runs the `pytest` command that is installed in the project's environment. If the
   project had none, another `pytest` on your `PATH` could run instead and report success.
+- `list` and the MCP tool `list_generated_servers` skip a folder whose `config.json` or server
+  file they can't read. `list` says so in a warning, the tool under `skipped`. In 0.4.0 one
+  such file stopped the whole list.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 

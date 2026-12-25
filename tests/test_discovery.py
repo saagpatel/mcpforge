@@ -64,15 +64,23 @@ class TestFindServers:
         servers = find_servers(tmp_path)
         assert servers == []
 
-    def test_rejects_non_object_mcp_servers_with_config_path(self, tmp_path):
-        server_dir = _make_python_server(tmp_path, "malformed")
-        config_path = server_dir / "config.json"
-        config_path.write_text('{"mcpServers": []}')
+    @pytest.mark.parametrize(
+        ("file", "content"),
+        [
+            ("config.json", b'{"mcpServers": []}'),
+            ("config.json", b"[1]"),
+            ("config.json", b"// a comment\n{}"),
+            ("config.json", b"\xff"),
+            ("server.py", b"\xff"),
+        ],
+    )
+    def test_an_unreadable_folder_does_not_hide_the_others(self, tmp_path, caplog, file, content):
+        _make_python_server(tmp_path, "good")
+        other = _make_python_server(tmp_path, "other")
+        (other / file).write_bytes(content)
 
-        with pytest.raises(ValueError) as exc_info:
-            find_servers(tmp_path)
-        assert str(config_path) in str(exc_info.value)
-        assert "mcpServers" in str(exc_info.value)
+        assert [server.name for server in find_servers(tmp_path)] == ["good"]
+        assert f"Skipped {other}: " in caplog.text
 
     def test_ignores_dir_without_server_file(self, tmp_path):
         d = tmp_path / "incomplete"
@@ -153,5 +161,8 @@ async def test_invalid_config_reports_file(tmp_path, monkeypatch, raw, tool, arg
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     async with Client(mcp) as client:
         result = await client.call_tool(tool, {argument: str(server)}, raise_on_error=False)
-    assert result.is_error
-    assert "config.json" in result.content[0].text
+    if tool == "inspect":
+        assert result.is_error and "config.json" in result.content[0].text
+    else:
+        assert result.data["servers"] == []
+        assert len(result.data["skipped"]) == 1 and "config.json" in result.data["skipped"][0]
