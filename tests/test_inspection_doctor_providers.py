@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 
+from mcpforge.cli import cli
 from mcpforge.doctor import _command_version, _package_version, _workspace_writable, run_doctor
 from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
@@ -298,6 +300,7 @@ def test_inspect_registered_tool_name(tmp_path, arguments, expected):
         ("@mcp.tool(None, name='a')\ndef f(): pass", ["a"], ["a"]),
         ("@mcp.tool(*names)\ndef f(): pass", ["f"], ["f"]),
         ("@mcp.tool(name='')\ndef f(): pass", ["f"], ["f"]),
+        ("@mcp.tool()()\ndef f(): pass", ["f"], ["f"]),
         ("@mcp.resource('x://y')\ndef f(): pass", [], []),
     ],
 )
@@ -313,11 +316,19 @@ def test_inspect_keeps_warnings_about_the_source_to_itself(tmp_path, recwarn):
     assert list(recwarn) == []
 
 
-def test_inspect_says_when_the_file_does_not_parse(tmp_path):
-    (tmp_path / "server.py").write_text("@mcp.tool\ndef f(): pass\nif (\n")
+def test_inspect_table_prints_tool_names_as_written(tmp_path):
+    (tmp_path / "server.py").write_text("@mcp.tool(name='x[/y]')\ndef f(): pass\n")
+    result = CliRunner().invoke(cli, ["inspect", str(tmp_path)], env={"COLUMNS": "120"})
+    assert result.exit_code == 0, result.output
+    assert "1 (x[/y])" in result.output
+
+
+def test_inspect_says_when_the_file_does_not_parse(tmp_path, recwarn):
+    (tmp_path / "server.py").write_text("@mcp.tool(description='\\d')\ndef f(): pass\nif (\n")
     tools = inspect_server(tmp_path)["tools"]
     assert (tools["names"], tools["unsure"]) == (["f"], ["f"])
     assert "never closed" in tools["parse_error"]
+    assert list(recwarn) == []
 
 
 def test_inspect_tool_with_newer_python_syntax(tmp_path):

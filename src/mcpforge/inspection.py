@@ -60,27 +60,32 @@ def _python_tool_names(code: str) -> list[str]:
 
 def _python_tools(code: str) -> dict[str, Any]:
     """Every function under a decorator called `tool`; `unsure` holds the names to check."""
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # about the inspected source, not about us
-            tree = ast.parse(code)
-            nodes = list(ast.walk(tree))
-    except _UNREADABLE as exc:
-        found = _python_tool_names(code)
-        return {"count": len(found), "names": found, "unsure": found, "parse_error": str(exc)}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # about the inspected source, not about us
+        try:
+            nodes = list(ast.walk(ast.parse(code)))
+        except _UNREADABLE as exc:
+            found = _python_tool_names(code)
+            return {"count": len(found), "names": found, "unsure": found, "parse_error": str(exc)}
     names: set[str] = set()
     unsure: set[str] = set()
     for node in nodes:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for decorator in node.decorator_list:
-            called = decorator.func if isinstance(decorator, ast.Call) else decorator
+            called, calls = decorator, 0
+            while isinstance(called, ast.Call):  # @mcp.tool()() is one too
+                called, calls = called.func, calls + 1
             if (getattr(called, "attr", None) or getattr(called, "id", None)) != "tool":
                 continue
             given, settled = _given_name(decorator)
             names.add(given or node.name)
             # Without a name of its own, a decorator below can hand over another function.
-            if not settled or (given is None and decorator is not node.decorator_list[-1]):
+            if (
+                not settled
+                or calls > 1
+                or (given is None and decorator is not node.decorator_list[-1])
+            ):
                 unsure.add(given or node.name)
     return {"count": len(names), "names": sorted(names), "unsure": sorted(unsure)}
 

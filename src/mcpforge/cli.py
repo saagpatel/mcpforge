@@ -1157,7 +1157,8 @@ def inspect_cmd(path: str, json_output: bool) -> None:
     table.add_row("Path", info["path"])
     table.add_row("Language", info["language"])
     table.add_row(
-        "Tools", f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"
+        "Tools",
+        Text(f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"),
     )
     if info["tools"].get("unsure"):
         table.add_row("Tool names to check", Text(", ".join(info["tools"]["unsure"])))
