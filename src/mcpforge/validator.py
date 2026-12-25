@@ -124,7 +124,8 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
     network access and filesystem writes outside the output directory.
     """
     base_cmd = ["uv", "run", "--no-sync", "python", "-c", "from server import mcp"]
-    cmd = sandboxed_command(base_cmd, output_dir)
+    # Building the command asks uv for its cache folder, so keep it off the event loop.
+    cmd = await asyncio.to_thread(sandboxed_command, base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=output_dir.resolve(),
@@ -152,7 +153,8 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
         (passed, tests_run, tests_failed, output)
     """
     base_cmd = ["uv", "run", "--no-sync", "pytest", "test_server.py", "-v", "--tb=short"]
-    cmd = sandboxed_command(base_cmd, output_dir)
+    # Building the command asks uv for its cache folder, so keep it off the event loop.
+    cmd = await asyncio.to_thread(sandboxed_command, base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=output_dir.resolve(),
