@@ -9,6 +9,7 @@ from click.testing import CliRunner
 from mcpforge import mcp_server
 from mcpforge.cli import cli
 from mcpforge.models import ServerPlan, ToolDef, ValidationResult
+from mcpforge.utils import refuse_links
 
 PLAN = ServerPlan(name="X", description="x", tools=[ToolDef(name="a", description="a", params=[])])
 PLACES = {"link": Path.symlink_to, "hard link": Path.hardlink_to}
@@ -16,16 +17,23 @@ PLACES = {"link": Path.symlink_to, "hard link": Path.hardlink_to}
 
 def _put(kind: str, path: Path, outside: Path) -> None:
     path.unlink(missing_ok=True)
-    if kind == "pipe":
-        os.mkfifo(path)
-    else:
-        PLACES[kind](path, outside)
+    PLACES[kind](path, outside)
 
 
+def test_a_pipe_is_refused_without_opening_it(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "test_server.py")
+    with patch("builtins.open", side_effect=OSError), patch("os.open", side_effect=OSError):
+        with pytest.raises(ValueError, match="test_server.py is a link or not a regular file"):
+            refuse_links(tmp_path)
+
+
+@pytest.mark.parametrize("when", ["validation", "repair"])
 @pytest.mark.parametrize("kind", ["link", "hard link"])
 @pytest.mark.parametrize("name", ["server.py", "test_server.py"])
 @pytest.mark.parametrize("command", ["generate", "generate --multi-file", "update"])
-def test_self_heal_stops_at_a_link(tmp_path: Path, command: str, name: str, kind: str) -> None:
+def test_self_heal_stops_at_a_link(
+    tmp_path: Path, command: str, name: str, kind: str, when: str
+) -> None:
     project, outside = tmp_path / "project", tmp_path / "outside"
     outside.write_text("private")
     verb, *flags = command.split()
@@ -37,8 +45,15 @@ def test_self_heal_stops_at_a_link(tmp_path: Path, command: str, name: str, kind
 
     async def validate(*_: object, **__: object) -> ValidationResult:
         validated.append(True)
+        if when == "validation":
+            _put(kind, project / name, outside)
+        return ValidationResult(errors=["broken: a line of what the link leads to"])
+
+    async def repair(*_: object) -> str:
         _put(kind, project / name, outside)
-        return ValidationResult(errors=["broken"])
+        return "fixed"
+
+    attempt_fix = AsyncMock(side_effect=repair)
 
     with (
         patch("mcpforge.cli.AnthropicClient"),
@@ -49,18 +64,22 @@ def test_self_heal_stops_at_a_link(tmp_path: Path, command: str, name: str, kind
         patch("mcpforge.cli.update_server", new=AsyncMock(return_value=("x", "y"))),
         patch("mcpforge.cli.uv_sync", new=AsyncMock(return_value=None)),
         patch("mcpforge.cli.validate_server", new=validate),
-        patch("mcpforge.cli.attempt_fix", new=AsyncMock(return_value="fixed")),
+        patch("mcpforge.cli.attempt_fix", new=attempt_fix),
     ):
         result = CliRunner().invoke(cli, [verb, *args, *flags, "--yes"])
 
     assert result.exit_code == 1 and f"{name}isalink" in "".join(result.output.split())
     assert outside.read_text() == "private" and len(validated) == 1
+    # Error text can quote the linked file, so it must not reach the model.
+    assert attempt_fix.await_count == (when == "repair")
 
 
 @pytest.mark.parametrize("over_mcp", [False, True])
 @pytest.mark.parametrize("during_the_call", [False, True])
-@pytest.mark.parametrize("kind", ["link", "hard link", "pipe"])
-@pytest.mark.parametrize("name", ["server.py", "test_server.py", "server.py.bak"])
+@pytest.mark.parametrize("kind", ["link", "hard link"])
+@pytest.mark.parametrize(
+    "name", ["server.py", "test_server.py", "server.py.bak", "test_server.py.bak"]
+)
 async def test_update_stops_at_a_link(
     tmp_path, monkeypatch, name, kind, during_the_call, over_mcp
 ) -> None:

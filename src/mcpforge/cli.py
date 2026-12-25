@@ -348,6 +348,7 @@ async def _run_generate(
                     SpinnerColumn(), TextColumn("{task.description}"), console=console
                 ) as progress:
                     task = progress.add_task("Attempting self-heal...", total=None)
+                    refuse_links(output_path)
                     fixed = await attempt_fix(main_code, result.errors, client)
                     if fixed:
                         refuse_links(output_path)
@@ -433,6 +434,7 @@ async def _run_generate(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
             ) as progress:
                 task = progress.add_task("Attempting self-heal...", total=None)
+                refuse_links(output_path)
                 fixed = await attempt_fix(server_code, result.errors, client)
                 if fixed:
                     refuse_links(output_path)
@@ -504,6 +506,7 @@ async def _run_update(
             SpinnerColumn(), TextColumn("{task.description}"), console=console
         ) as progress:
             task = progress.add_task("Attempting self-heal...", total=None)
+            refuse_links(output_dir)
             fixed = await attempt_fix(server_code, result.errors, client)
             if fixed:
                 refuse_links(output_dir)
