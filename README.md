@@ -158,7 +158,7 @@ Workspace paths are resolved against `MCPFORGE_WORKSPACE` and confined to it. Pr
 
 ## More commands
 
-The PyPI distribution is `fastmcp-builder`; the installed commands are `mcpforge` and `mcpforge-server`. Beyond `generate`:
+The PyPI distribution is `fastmcp-builder`; the installed commands are `mcpforge`, `mcpforge-server` and `fastmcp-builder`. Beyond `generate`:
 
 ```bash
 # See it work with no API key — generate a weather server from a built-in recording

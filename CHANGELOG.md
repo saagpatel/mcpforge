@@ -38,7 +38,7 @@ under 0.4.0, without two unfinished parts (see Removed).
 - Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
   variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
   They could load code from the current folder or make lint overwrite a file. Ruff no
-  longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails lint.
+  longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails both.
   After `pip install --user -e`, ruff is no longer found: install mcpforge in an
   environment of its own.
 
@@ -80,7 +80,7 @@ Tagged, but never published to PyPI: the `.env` problem described under 0.4.1 wa
 before the upload. Use 0.4.1.
 
 This release collects six months of work since 0.3.4. For installers, the main
-change is that new servers and every bundled example now ask for
+change is that new Python servers and every bundled Python example now ask for
 `fastmcp>=3.4.10,<4`, so they no longer pick up FastMCP 4 unseen.
 
 ### Added
@@ -114,8 +114,8 @@ change is that new servers and every bundled example now ask for
 - `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
   instead of `Remote MCP Ready`.
 - `--openapi-limit` must be at least 1.
-- FastMCP is now `>=3.4.10,<4` in the package, both generated-project templates,
-  `fastmcp.json`, and every example.
+- FastMCP is now `>=3.4.10,<4` in the package, the Python project
+  templates, `fastmcp.json`, and every Python example.
 - Generated servers listen at other paths. `fastmcp.json` names `/mcp` instead of
   `/mcp/`, and servers with the SSE transport use `/sse` instead of `/mcp`, in
   `config.json` too. Update client settings when you regenerate a server.
@@ -160,7 +160,7 @@ change is that new servers and every bundled example now ask for
   `pytest` on `PATH`, because every generated project installs its own.
 - TypeScript `--no-execute` and MCP `no_execute` write files without installing,
   type checking or running tests, and say so.
-- A generator's own cleanup is no longer interrupted by a timeout or
+- In the failure contracts, which 0.4.1 removes: a generator's own cleanup is no longer interrupted by a timeout or
   cancellation.
 - The interactive OpenAPI flow creates its client before refinement.
 - The reproducibility checker reports build failures with exit code 2.
