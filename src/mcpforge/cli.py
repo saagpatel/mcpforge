@@ -41,7 +41,7 @@ from mcpforge.self_heal import attempt_fix
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import read_project, update_server
-from mcpforge.utils import strip_code_fences, write_file
+from mcpforge.utils import check_backup, strip_code_fences, write_file
 from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
@@ -468,8 +468,7 @@ async def _run_update(
         current = read_project(output_dir)
         backups = [output_dir / "server.py.bak", output_dir / "test_server.py.bak"]
         for backup in backups:
-            if backup.is_symlink():
-                raise ValueError(f"{backup} is a link. Remove it before the update.")
+            check_backup(backup)
         server_code, test_code = await update_server(output_dir, request, client, current)
         progress.remove_task(task)
 

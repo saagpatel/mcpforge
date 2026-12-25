@@ -45,7 +45,7 @@ def _open_in_place(path: Path, access: int) -> int:
     except FileNotFoundError:
         raise
     except OSError as exc:
-        reason = linked if os.path.islink(path) else f"Cannot open {path}: {exc.strerror}"
+        reason = linked if os.path.islink(path) else f"Cannot open {path}: {exc.strerror}."
         raise ValueError(reason) from exc
     try:
         opened = os.fstat(descriptor)
@@ -69,6 +69,16 @@ def read_file(path: Path) -> bytes:
     """Read a regular file, never through a link."""
     with open(_open_in_place(path, os.O_RDONLY), "rb") as file:
         return file.read()
+
+
+def check_backup(path: Path) -> None:
+    """Refuse a backup file that could not be written later: a link, a folder, a protected one."""
+    try:
+        os.close(_open_in_place(path, os.O_WRONLY))
+    except FileNotFoundError:
+        pass
+    except ValueError as exc:
+        raise ValueError(f"{exc} It is a backup: remove it before the update.") from exc
 
 
 def write_file(

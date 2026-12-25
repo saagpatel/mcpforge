@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They stop if `server.py` or `test_server.py` is a link or has a second name (a hard link).
   `update` refuses such a file, or a write-protected one, before the model call.
   It stops and writes nothing if one of the two changed while the model was answering.
-  Only you can read its `.bak` files.
+  Its `.bak` files get mode 600.
 
 ## [0.4.0] - 2026-12-24
 

@@ -27,9 +27,19 @@ def read_project(output_dir: Path) -> tuple[bytes, bytes | None]:
     return server_code, _read(output_dir / "test_server.py")
 
 
-def _text(data: bytes) -> str:
+def _text(path: Path, data: bytes) -> str:
     """What the model sees: line ends as Python reads them in text files."""
-    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path} is not UTF-8 text: {exc}") from exc
+
+
+def _unchanged(output_dir: Path, before: tuple[bytes, bytes | None]) -> bool:
+    try:
+        return read_project(output_dir) == before
+    except FileNotFoundError:
+        return False
 
 
 async def update_server(
@@ -45,7 +55,8 @@ async def update_server(
     Returns (updated_server_code, updated_test_code) — both with fences stripped.
     """
     current = current or read_project(output_dir)
-    server_code, test_code = _text(current[0]), _text(current[1] or b"")
+    server_code = _text(output_dir / "server.py", current[0])
+    test_code = _text(output_dir / "test_server.py", current[1] or b"")
 
     system_prompt = load_prompt("updater")
     user_message = json.dumps(
@@ -83,7 +94,7 @@ async def update_server(
         updated_tests.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ValueError("Invalid provider response: code must be valid UTF-8") from exc
-    if read_project(output_dir) != current:
+    if not _unchanged(output_dir, current):
         raise ValueError(
             "server.py or test_server.py changed while the model was answering. "
             "Nothing was written. Run the update again."

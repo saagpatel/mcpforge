@@ -64,8 +64,9 @@ def test_self_heal_stays_in_the_project(tmp_path: Path, command: str, hard: bool
 @pytest.mark.parametrize("name", ["server.py", "test_server.py"])
 @pytest.mark.parametrize(
     "case",
-    ["link", "dangling link", "hard", "pipe", "protected", "backup link"]
-    + ["link meanwhile", "dangling link meanwhile", "hard meanwhile"]
+    ["link", "dangling link", "hard", "pipe", "protected", "not text"]
+    + ["backup link", "backup hard link", "backup folder"]
+    + ["link meanwhile", "dangling link meanwhile", "hard meanwhile", "gone meanwhile"]
     + ["edit meanwhile", "line ends meanwhile", "nothing"],
 )
 async def test_update_writes_only_over_what_the_model_saw(
@@ -84,8 +85,14 @@ async def test_update_writes_only_over_what_the_model_saw(
     def change() -> None:
         if case == "protected":
             _protect(monkeypatch, project / name)
+        elif case == "not text":
+            (project / name).write_bytes(b"original\xe9")
         elif case == "backup link":
             (project / f"{name}.bak").symlink_to(outside)
+        elif case == "backup hard link":
+            os.link(outside, project / f"{name}.bak")
+        elif case == "backup folder":
+            (project / f"{name}.bak").mkdir()
         elif case.startswith("edit"):
             (project / name).write_text("my edit")
         elif case.startswith("line ends"):
@@ -96,7 +103,7 @@ async def test_update_writes_only_over_what_the_model_saw(
                 os.mkfifo(project / name)
             elif case.startswith("hard"):
                 os.link(outside, project / name)
-            else:
+            elif not case.startswith("gone"):
                 (project / name).symlink_to(tmp_path / "missing" if "dangling" in case else outside)
 
     async def answer(**_: object) -> str:
@@ -123,7 +130,7 @@ async def test_update_writes_only_over_what_the_model_saw(
 
     assert outside.read_text() == "made-up text"
     assert "made-up text" not in str(client.mock_calls)
-    works = case == "nothing" or (case == "backup link" and over_mcp)  # MCP writes no backups
+    works = case == "nothing" or (case.startswith("backup") and over_mcp)  # MCP has no backups
     assert bool(client.mock_calls) == (works or "meanwhile" in case)
     if works:
         assert [file.read_text() for file in files] == ["new", "new"]
@@ -136,19 +143,30 @@ async def test_update_writes_only_over_what_the_model_saw(
             assert {file.stat().st_mode & 0o777 for file in backups} == {0o600}
         return
     # Nothing was written: neither the two files nor a backup.
-    assert not any(path.is_file() and not path.is_symlink() for path in project.glob("*.bak"))
+    assert len(list(project.glob("*.bak"))) == case.startswith("backup")
     assert next(file for file in files if file.name != name).read_bytes() == b"original\r\n"
-    if case.startswith(("edit", "line ends", "protected", "backup")):
-        assert (project / name).read_bytes() in (b"my edit", b"original\r\n", b"original\n")
+    if case.startswith(("edit", "line ends", "protected", "backup", "not text")):
+        assert (project / name).read_bytes().startswith((b"my edit", b"original"))
     elif not case.startswith("hard"):
         assert not (project / name).is_file() or (project / name).is_symlink()
     # The terminal breaks lines anywhere in a long path, so compare without any space.
-    linked = f"{name}.bak" if case == "backup link" else name
-    expected = f"{linked}isalink" if "link" in case else "Nothingwaswritten"
-    if case.startswith("hard"):
-        expected = f"{name}isafilewithasecondname"
-    elif case in ("pipe", "protected"):
-        expected = name + {"pipe": "isnotaregularfile", "protected": "iswrite-protected"}[case]
+    said = {
+        "hard": "isafilewithasecondname",
+        "pipe": "isnotaregularfile",
+        "protected": "iswrite-protected",
+        "not text": "isnotUTF-8text",
+        "backup link": ".bakisalink",
+        "backup hard link": ".bakisafilewithasecondname",
+        "backup folder": ".bak:Isadirectory",
+    }
+    expected = name + said.get(case.removesuffix(" meanwhile"), "isalink")
+    if case.startswith(("edit", "line ends", "gone")):
+        expected = "Nothingwaswritten"
+    if case.startswith("backup"):
+        assert "removeitbeforetheupdate" in "".join(message.split())
+    if case == "backup folder":
+        assert expected in "".join(message.split())
+        return
     assert expected in "".join(message.split())
     if not expected.startswith("Nothing"):
         assert f"my[dev]/{expected}" in "".join(message.split())
@@ -183,6 +201,44 @@ def test_a_link_that_appears_just_before_opening_is_not_used(
     # With the flag the system refuses; without it the check after opening does.
     assert opened == (["tried"] if flag else ["tried", "open"])
     assert (tmp_path / "outside").read_text() == "made-up text"
+
+
+@pytest.mark.parametrize("over_mcp", [False, True])
+async def test_a_new_test_file_gets_the_usual_permissions(tmp_path, monkeypatch, over_mcp) -> None:
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    (tmp_path / "server.py").write_text("old")
+    (tmp_path / "usual").touch()
+    module, factory = ("mcp_server", "_get_client") if over_mcp else ("cli", "_create_cli_client")
+    with (
+        patch(f"mcpforge.{module}.{factory}"),
+        patch(f"mcpforge.{module}.update_server", new=AsyncMock(return_value=("new", "tests"))),
+        patch(f"mcpforge.{module}.uv_sync", new=AsyncMock(return_value="stop")),
+    ):
+        if over_mcp:
+            await mcp_server.update(".", "change")
+        else:
+            args = ["update", str(tmp_path), "change", "--yes"]
+            await asyncio.to_thread(CliRunner().invoke, cli, args)
+    assert (tmp_path / "test_server.py").read_text() == "tests"
+    usual = (tmp_path / "usual").stat().st_mode
+    assert (tmp_path / "test_server.py").stat().st_mode == usual
+
+
+def test_a_refusal_leaves_no_file_open_and_a_failed_write_is_named(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "server.py"
+    path.write_text("old")
+    os.link(path, tmp_path / "second")
+    closed, real = [], os.close
+    monkeypatch.setattr(os, "close", lambda descriptor: closed.append(real(descriptor)))
+    with pytest.raises(ValueError, match="second name"):
+        write_file(path, "new")
+    assert len(closed) == 1
+    (tmp_path / "second").unlink()
+    with patch("os.fchmod", side_effect=OSError(28, "No space left on device")):
+        with pytest.raises(ValueError, match="Cannot write .*server.py: No space left"):
+            write_file(path, "new", owner_only=True)
+    # Limited to the owner first, written after that.
+    assert path.read_text() == "old"
 
 
 def test_a_file_is_written_in_place(tmp_path) -> None:
