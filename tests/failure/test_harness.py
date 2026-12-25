@@ -1,4 +1,4 @@
-"""All failure modes are exercised by the three generated server handlers."""
+"""All failure modes are exercised by both generated server handlers."""
 
 import asyncio
 import importlib.util
