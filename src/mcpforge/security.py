@@ -35,6 +35,8 @@ ALLOWED_IMPORTS: frozenset[str] = frozenset(
         "typing_extensions",
         "uuid",
         "warnings",
+        # Written into the project by mcpforge itself
+        "failure_runtime",
         # Common third-party packages used by MCP servers
         "anyio",
         "aiohttp",

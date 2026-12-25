@@ -418,6 +418,6 @@ def test_scope_gets_its_own_cancellation_back(instead):
     assert _cancel_in_scope(stream() if instead == "yield" else value)
 
 
-def test_generated_servers_have_anyio_and_may_import_it():
+def test_generated_servers_have_anyio_and_may_import_it_and_the_runtime():
     assert any(name.startswith("anyio") for name in importlib.metadata.requires("mcp"))
-    assert check_security("import anyio\n") == []
+    assert check_security("import anyio\nfrom failure_runtime import call_operation\n") == []
