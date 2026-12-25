@@ -228,7 +228,7 @@ class TestCheckPackages:
 class TestUvSync:
     @pytest.mark.parametrize("package", ["asyncio", "uuid", "enum", "typing"])
     async def test_stdlib_package_blocks_subprocess(self, tmp_path, package):
-        with patch("asyncio.create_subprocess_exec") as mock_exec:
+        with patch("mcpforge.sandbox.Popen") as mock_exec:
             result = await uv_sync(tmp_path, make_plan([package]))
 
         assert result is not None
@@ -237,35 +237,35 @@ class TestUvSync:
 
     async def test_calls_uv_sync_in_output_dir(self, tmp_path):
         proc = FakeProcess()
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)) as mock_exec:
             await uv_sync(tmp_path)
         mock_exec.assert_called_once()
-        args = mock_exec.call_args.args
+        args = mock_exec.call_args.args[0]
         assert args[0] == "uv"
         assert args[1] == "sync"
         assert mock_exec.call_args.kwargs["cwd"] == tmp_path.resolve()
 
     async def test_timeout_kills_process(self, tmp_path):
         proc = FakeProcess(timeout=True)
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
             result = await uv_sync(tmp_path)
         assert result == "Dependency installation timed out after 120 seconds"
         proc.kill.assert_called_once()
 
     async def test_does_not_raise_on_failure(self, tmp_path):
         proc = FakeProcess(returncode=1, stderr=b"dependency solver failed")
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
             result = await uv_sync(tmp_path)
         assert result == "Dependency installation failed: dependency solver failed"
 
     async def test_returns_none_on_success(self, tmp_path):
         proc = FakeProcess(returncode=0, stdout=b"ok", stderr=b"")
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
             result = await uv_sync(tmp_path)
         assert result is None
 
     async def test_allowlist_violation_blocks_subprocess(self, tmp_path):
-        with patch("asyncio.create_subprocess_exec") as mock_exec:
+        with patch("mcpforge.sandbox.Popen") as mock_exec:
             result = await uv_sync(tmp_path, make_plan(["malware-toolkit"]))
 
         assert result is not None
@@ -277,17 +277,17 @@ class TestUvSync:
 class TestCheckImport:
     async def test_subprocess_success_returns_true(self, tmp_path):
         proc = FakeProcess(returncode=0)
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)) as mock_exec:
             ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is True
         assert error == ""
-        args = mock_exec.call_args.args
+        args = mock_exec.call_args.args[0]
         assert args[args.index(PYTHON) + 1] == "-c"
 
     async def test_subprocess_failure_returns_stderr(self, tmp_path):
         proc = FakeProcess(returncode=1, stderr=b"ModuleNotFoundError: fastmcp")
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
             ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is False
@@ -295,7 +295,7 @@ class TestCheckImport:
 
     async def test_timeout_kills_process_and_returns_message(self, tmp_path):
         proc = FakeProcess(timeout=True)
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
             ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is False
@@ -307,26 +307,26 @@ class TestRunTests:
     async def test_parses_colorized_summary_and_preserves_output(self, tmp_path):
         output = b"\x1b[32m=== \x1b[1m1 passed\x1b[0m\x1b[32m in 0.01s ===\x1b[0m\n"
         proc = FakeProcess(returncode=0, stdout=output)
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
             assert await run_tests(tmp_path, ENVIRONMENT) == (True, 1, 0, output.decode())
 
     async def test_parses_passed_and_failed_counts(self, tmp_path):
         output = b"test_a PASSED\ntest_b FAILED\n=== 3 passed, 2 failed in 0.04s ==="
         proc = FakeProcess(returncode=1, stdout=output)
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)) as mock_exec:
             passed, tests_run, tests_failed, test_output = await run_tests(tmp_path, ENVIRONMENT)
 
         assert passed is False
         assert tests_run == 5
         assert tests_failed == 2
         assert "3 passed, 2 failed" in test_output
-        args = mock_exec.call_args.args
+        args = mock_exec.call_args.args[0]
         start = args.index(PYTHON)
-        assert args[start + 1 : start + 4] == ("-c", _RUN_PYTEST, "test_server.py")
+        assert args[start + 1 : start + 4] == ["-c", _RUN_PYTEST, "test_server.py"]
 
     async def test_timeout_kills_process_and_returns_message(self, tmp_path):
         proc = FakeProcess(timeout=True)
-        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
+        with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
             passed, tests_run, tests_failed, output = await run_tests(tmp_path, ENVIRONMENT)
 
         assert passed is False
@@ -664,7 +664,7 @@ async def test_validate_failed_pytest_verdict(tmp_path, monkeypatch, output, exp
     with (
         patch("mcpforge.validator.check_lint", return_value=[]),
         patch("mcpforge.validator.check_import", return_value=(True, "")),
-        patch("asyncio.create_subprocess_exec", side_effect=started(proc)),
+        patch("mcpforge.sandbox.Popen", side_effect=started(proc)),
     ):
         result = await validate(str(tmp_path))
 

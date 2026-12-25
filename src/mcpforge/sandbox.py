@@ -8,10 +8,13 @@ run generated code without sandboxing. Controlled by environment:
 import asyncio
 import os
 import signal
+import site
 import sys
 import tempfile
+import time
 from contextlib import suppress
 from pathlib import Path
+from subprocess import DEVNULL, STDOUT, Popen
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
@@ -68,12 +71,14 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     return [_SANDBOX_EXEC, "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
 
 
-def _end(proc: asyncio.subprocess.Process, own_group: bool) -> None:
-    """End a process; with its own group, also everything it started and left in the group."""
+def _end(proc: Popen, own_group: bool) -> None:
+    """End a process that has not been waited for yet, and with it what is in its own group.
+
+    Until it has been waited for, its number and its group's cannot belong to anybody else."""
     with suppress(ProcessLookupError, PermissionError):
         if own_group and sys.platform != "win32":
             os.killpg(proc.pid, signal.SIGKILL)
-        elif proc.returncode is None:
+        else:
             proc.kill()
 
 
@@ -89,35 +94,46 @@ async def run_command(
     """Run a command and return its exit status, standard output and standard error.
 
     With `merge`, both outputs are in the first. Raises TimeoutError, and OSError if the
-    command cannot start. However this ends, also by cancellation, the command is ended, and
-    with `own_group` what it started as well. Output goes to files, because a child that
-    keeps a pipe open would hold up the answer.
+    command cannot start. On a timeout or a cancellation the command is ended, and with
+    `own_group` what is still in its process group. After a normal end nothing is. Output
+    goes to files, because a child that keeps a pipe open would hold up the answer.
     Without `own_group` the command keeps the user's terminal, for a password prompt."""
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-        proc = await asyncio.create_subprocess_exec(
-            *command,
+        # Not asyncio's: that can be cancelled during the start, before there is a process to
+        # end, and it waits for the process on its own, so its number may be somebody else's.
+        proc = Popen(
+            command,
             cwd=folder.resolve(),
             env=env,
-            stdin=asyncio.subprocess.DEVNULL if own_group else None,
+            stdin=DEVNULL if own_group else None,
             stdout=output,
-            stderr=asyncio.subprocess.STDOUT if merge else errors,
+            stderr=STDOUT if merge else errors,
             start_new_session=own_group,
         )
         try:
-            status = await asyncio.wait_for(proc.wait(), timeout)
+            await _wait(proc, timeout)
         finally:
-            _end(proc, own_group)
-            with suppress(TimeoutError):
-                await asyncio.wait_for(proc.wait(), 5.0)
+            if proc.returncode is None:
+                _end(proc, own_group)
+                with suppress(TimeoutError):
+                    await _wait(proc, 5.0)
         texts = []
         for file in (output, errors):
             file.seek(0)
             texts.append(file.read().decode(errors="replace"))
-        return status, texts[0], texts[1]
+        return proc.returncode, texts[0], texts[1]
+
+
+async def _wait(proc: Popen, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        await asyncio.sleep(0.02)
 
 
 _RUN_RUFF = (
-    "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+    "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); sys.path.append(sys.argv.pop(1)); "
     "runpy.run_module('ruff', run_name='__main__', alter_sys=True)"
 )
 
@@ -125,14 +141,20 @@ _RUN_RUFF = (
 def ruff_command(*args: str) -> list[str]:
     """Start the ruff installed with mcpforge; use it with ruff_env().
 
-    A ruff.py or sitecustomize.py in the current folder stays out: -P and no PYTHONPATH. The
-    folder mcpforge was imported from is passed on its own, for `pip install --target`."""
+    -I: neither the current folder, nor the user's packages, nor a PYTHON* variable can run
+    code first. The folder mcpforge was imported from is passed on its own, so that a ruff
+    installed next to it is found. The user's packages come last, for `pip install --user -e`,
+    without running their .pth files; not if their path is relative to the current folder.
+    Which ruff program the module picks is its own choice."""
     own_folder = str(Path(__file__).resolve().parent.parent)
-    return [sys.executable, "-P", "-c", _RUN_RUFF, own_folder, *args]
+    users = site.getusersitepackages() if site.ENABLE_USER_SITE else ""
+    users = users if os.path.isabs(users) else own_folder
+    return [sys.executable, "-I", "-c", _RUN_RUFF, own_folder, users, *args]
 
 
 def ruff_env() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    """Without ruff's own variables too: RUFF_OUTPUT_FILE would make it overwrite a file."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "RUFF_"))}
 
 
 def is_sandbox_enabled() -> bool:

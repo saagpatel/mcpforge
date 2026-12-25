@@ -49,8 +49,9 @@ def check_lint(file_path: Path) -> list[str]:
     options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
         result = subprocess.run(
-            # An absolute path cannot be read as an option.
-            ruff_command("check", *options, str(file_path.resolve())),
+            # An absolute path cannot be read as an option. A link keeps its own name, which
+            # the project's rules can refer to.
+            ruff_command("check", *options, str(file_path.absolute())),
             env=ruff_env(),
             capture_output=True,
             encoding="utf-8",
@@ -132,6 +133,19 @@ def _project_root(folder: Path) -> Path | None:
     return projects[0] if projects else None
 
 
+def entry_point(folder: Path) -> Path:
+    """The folder's server.py, else its src/server.ts. Raises ValueError without a usable one."""
+    for path in (folder / "server.py", folder / "src" / "server.ts"):
+        try:
+            if path.is_file():
+                return path
+            if path.exists():
+                raise ValueError(f"{path} is not a regular file")
+        except OSError as exc:
+            raise ValueError(f"Cannot read {path}: {exc}") from exc
+    raise ValueError(f"No server.py or src/server.ts found in {folder}")
+
+
 def _python(environment: Path) -> Path:
     """The interpreter: of a virtual environment, or else of a plain installation."""
     names = ("bin/python", "bin/python3")
@@ -151,8 +165,9 @@ def project_environment(output_dir: Path) -> Path:
     3. Without any pyproject.toml: the active VIRTUAL_ENV, else .venv in the folder itself.
     Starts nothing. Raises ValueError, saying where it looked, if no environment is there."""
     folder = output_dir.resolve()
-    root = _project_root(folder)
     named = os.environ.get("UV_PROJECT_ENVIRONMENT")
+    # A full path needs no project, so no pyproject.toml is read for it.
+    root = None if named and Path(named).is_absolute() else _project_root(folder)
     active = os.environ.get("VIRTUAL_ENV") if root is None else None
     environment = (root or folder) / (named or active or ".venv")
     python = _python(environment)
@@ -164,7 +179,7 @@ def project_environment(output_dir: Path) -> Path:
         f"No installed Python environment in {environment}. "
         + (
             "Create one there with the server's dependencies, or activate yours."
-            if root is None
+            if root is None and not named
             else "Installing can run code from the project: review it, run `uv sync` in its "
             "folder, then validate again. "
             + (
@@ -225,8 +240,6 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
 
 _IMPORT_TIMEOUT = 30.0
 _TEST_TIMEOUT = 120.0
-_NOT_STARTED = "Could not start"
-_NO_PYTEST = "pytest is not installed in"
 
 
 async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
@@ -244,25 +257,28 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
     except TimeoutError:
         return False, f"Import check timed out after {_IMPORT_TIMEOUT:.0f} seconds"
     except OSError as exc:
-        return False, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
+        return False, f"Could not start {cmd[0]} for {environment}: {exc}"
     return (True, "") if status == 0 else (False, stderr.strip())
 
 
-# Runs the pytest that is installed, not a pytest.py of the project. `python -m pytest` looks in
-# the project folder first, and an editable project can be on the module path as well. So: no
-# current folder, the standard library first for the imports here, then pytest's own folder.
+# Runs the pytest that is installed in the environment itself, not a pytest.py of the project or
+# one from the user's or the system's packages. `python -m pytest` looks in the project folder
+# first, and an editable project can be on the module path as well. So: no current folder, the
+# standard library first for the imports here, then the folder that pytest is installed in.
+# Unlike ruff's, this start is not isolated (-I): the environment, its settings and the user's
+# packages are what the project runs with, and its own code runs in this sandbox anyway.
 _RUN_PYTEST = """\
 import os, sys
 library = os.path.dirname(os.__file__)
 standard = [p for p in sys.path if p in (library, os.path.join(library, "lib-dynload"))]
 sys.path[:] = standard + [p for p in sys.path if p and p not in standard]
-import runpy
+import runpy, sysconfig
 from importlib import metadata
-try:
-    folder = str(metadata.distribution("pytest").locate_file(""))
-except metadata.PackageNotFoundError:
+own = [sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]
+found = next(iter(metadata.distributions(name="pytest", path=own)), None)
+if found is None:
     sys.exit("No module named pytest")
-sys.path.insert(len(standard), folder)
+sys.path.insert(len(standard), str(found.locate_file("")))
 runpy.run_module("pytest", run_name="__main__", alter_sys=True)
 """
 
@@ -287,12 +303,12 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
     except TimeoutError:
         return False, 0, 0, f"Tests timed out after {_TEST_TIMEOUT:.0f} seconds"
     except OSError as exc:
-        return False, 0, 0, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
+        return False, 0, 0, f"Could not start {cmd[0]} for {environment}: {exc}"
     if status and not output.strip():
         output = f"pytest exited with status {status}"
     if status and output.strip().endswith("No module named pytest"):
         output = (
-            f"{_NO_PYTEST} {environment}. Add it to the project's "
+            f"pytest is not installed in {environment} itself. Add it to the project's "
             "development dependencies and run `uv sync` in its folder."
         )
     plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
@@ -391,11 +407,11 @@ async def validate_server(
     When strict=True, lint errors halt validation (no import check or tests).
     """
     server_py = output_dir / "server.py"
+    if not server_py.is_file():
+        return ValidationNotRunResult(errors=[f"No server.py found in {output_dir}"])
     try:
         code = server_py.read_text(encoding="utf-8")
         environment = None if skip_execution else project_environment(output_dir)
-    except FileNotFoundError:
-        return ValidationNotRunResult(errors=[f"No server.py found in {output_dir}"])
     except UnicodeDecodeError as exc:
         return ValidationNotRunResult(errors=[f"{server_py} is not UTF-8 text: {exc}"])
     except (OSError, ValueError, RuntimeError) as exc:
@@ -456,8 +472,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
-    if test_output.startswith((_NO_PYTEST, _NOT_STARTED)):
-        errors.append(test_output)
+    if not tests_passed and tests_run == 0:
+        errors.append(test_output)  # it ended before any test had a result
 
     return ValidationResult(
         syntax_ok=True,

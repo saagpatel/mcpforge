@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--openapi-limit` must be at least 1.
 - Python validation chooses one environment and runs the import check and the tests with
   its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
-  reported; a `pytest` from elsewhere on `PATH` could run before. The result names the
+  reported; a `pytest` from elsewhere could run before. The result names the
   environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps, and
   a file named in `UV_ENV_FILE` is no longer read: export those variables instead.
 
@@ -50,8 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
   is a link, also a hard link. They used to read and write through it, which could reach a
   file outside the project.
-- Lint and `doctor` start `ruff` without your `PYTHONPATH`, which could load a `ruff.py`
-  from the current folder. Ruff no longer writes a cache.
+- Lint and `doctor` start `ruff` without your `PYTHON*` variables and user packages, which
+  could load code from the current folder. Ruff no longer writes a cache, and `RUFF_*`
+  variables no longer reach it: `RUFF_OUTPUT_FILE` could make lint overwrite a file.
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
   is started by its full path, and a step whose sandbox can't start is reported as failed.
 
@@ -62,13 +63,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
-- The MCP server's `validate` also returns the `errors` when validation ran, and answers
-  `not_run` for a folder without a server and for a `server.py` it cannot read, instead
-  of failing.
-- Processes that the import check or the tests started are ended with them, also after a
-  timeout or a cancelled call. They could run on, and hold up the answer. On Windows only
-  the step itself is ended.
-- Folder names and messages with square brackets are printed as they are.
+- The MCP server's `validate` also returns the `errors` when validation ran. When the
+  tests fail before any of them has a result, their output is one of the errors.
+- `validate` answers at once for a folder without a server, and for one where `server.py`
+  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
+- Messages with square brackets are printed as they are. They could end `validate` with
+  an error of its own.
+- `validate` answers `not_run` for a `server.py` it cannot read, instead of failing.
+- When the import check, the tests, `tsc` or Vitest run out of time or are cancelled, what
+  is still in their process group is ended as well. It could run on, and hold up the
+  answer. What a step leaves behind after a normal end, or what moved out of the group,
+  runs on. On Windows only the step itself is ended.
 
 ## [0.4.0] - 2026-12-24
 

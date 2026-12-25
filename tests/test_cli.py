@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 import yaml
 from click.testing import CliRunner
 from rich.console import Console
@@ -489,5 +490,26 @@ def test_brackets_in_names_and_messages_are_shown(tmp_path) -> None:
             shown = console.export_text()
             assert outcome.errors[0] in shown
             assert (f"Environment: {folder}" in shown) == (outcome is result)
-            CliRunner().invoke(cli, ["init", "x", "--output", str(folder), "--force"])
-            assert console.export_text().count(str(folder)) == 2
+            CliRunner().invoke(cli, ["init", "x[dev]", "--output", str(folder), "--force"])
+            shown = console.export_text()
+            assert shown.count(str(folder)) == 2 and "Scaffolded x[dev] at" in shown
+
+
+@pytest.mark.parametrize("kind", [ValidationResult, ValidationNotRunResult])
+def test_messages_with_brackets_are_shown_as_they_are(tmp_path, kind) -> None:
+    message = 'RuntimeError("no match for [/tools/x] in [dev]")'
+    (tmp_path / "server.py").touch()
+    console = Console(width=500, record=True)
+    result = kind(errors=[message])
+    with (
+        patch("mcpforge.cli.console", console),
+        patch("mcpforge.cli.uv_sync", new=AsyncMock(return_value=None)),
+        patch("mcpforge.cli.validate_server", new=AsyncMock(return_value=result)),
+    ):
+        _display_results(_mock_plan(), result, tmp_path, False)
+        assert message in console.export_text()
+        run = CliRunner().invoke(cli, ["validate", str(tmp_path)])
+        assert run.exit_code == 1 and isinstance(run.exception, SystemExit)
+        assert message in console.export_text()
+        CliRunner().invoke(cli, ["validate", str(tmp_path / "my[dev]server")])
+        assert "my[dev]server" in console.export_text()
