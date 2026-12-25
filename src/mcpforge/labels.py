@@ -1,8 +1,10 @@
 """Read-only labels for generated tools, and a static check that they are honest.
 
-A tool that only reads gets ``readOnlyHint`` so clients and audit tools can tell
-it apart. The label is a claim, never a permission: ``find_label_conflicts``
-reads the generated source and names any labelled tool whose body writes.
+A tool that only reads gets ``readOnlyHint`` so clients and audit tools can tell it apart.
+The label is a claim, never a permission. The name-based choice is a guess, and
+``find_label_conflicts`` is a partial check: it reads the generated source and names any
+labelled tool whose body (or a helper in the same file) shows a write it recognises. A sealed
+run of the server (see ``mcpforge generate --watch``) is the stronger check.
 """
 
 from __future__ import annotations
@@ -12,33 +14,42 @@ import re
 
 from mcpforge.models import ServerPlan, ToolDef
 
-_READ_VERBS = re.compile(
-    r"^(get|list|read|search|find|show|describe|count|stat|lookup|view|query)_"
-)
-_WRITE_VERBS = re.compile(
-    r"(create|update|delete|remove|write|set|add|send|post|put|patch|save|run|exec)"
+_READ_FIRST = frozenset("get list read search find show describe count stat lookup view".split())
+_WRITE_TOKENS = frozenset(
+    (
+        "create update delete remove write set add send post put patch save run exec execute clear "
+        "reset append insert increment decrement archive replace make mark upload push pop drop "
+        "move rename copy touch kill start stop trigger submit commit sync import export and or "
+        "sql query"
+    ).split()
 )
 _WRITE_ATTRS = frozenset(
-    "write_text write_bytes mkdir touch unlink rmdir rename symlink_to hardlink_to chmod truncate".split()  # noqa: E501
+    "write_text write_bytes mkdir touch unlink rmdir rename symlink_to hardlink_to chmod truncate "
+    "copytree".split()
 )
 _WRITE_CALLS = frozenset(
     (
         "os.remove os.unlink os.rename os.replace os.makedirs os.mkdir os.rmdir os.chmod os.system "
-        "shutil.copy shutil.copy2 shutil.copyfile shutil.move shutil.rmtree "
-        "subprocess.run subprocess.Popen subprocess.call tempfile.mkstemp tempfile.mkdtemp"
+        "shutil.copy shutil.copy2 shutil.copyfile shutil.copytree shutil.move shutil.rmtree "
+        "subprocess.run subprocess.Popen subprocess.call subprocess.check_call "
+        "subprocess.check_output subprocess.getoutput tempfile.mkstemp tempfile.mkdtemp"
     ).split()
 )
 _HTTP_WRITES = frozenset({"post", "put", "patch", "delete"})
 _SQL_WRITE = re.compile(r"\b(insert|update|delete|drop|create|alter|replace)\b", re.IGNORECASE)
-_HINTS = {"readOnlyHint": True, "destructiveHint": False}
+_HINTS = '{"readOnlyHint": True, "destructiveHint": False}'
+_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 
 
 def looks_read_only(tool: ToolDef) -> bool:
-    """A tool only reads when its HTTP method (if any) is GET/HEAD and its name is a read verb."""
-    if tool.method:
-        return tool.method.upper() in {"GET", "HEAD"}
-    name = tool.name.lower()
-    return bool(_READ_VERBS.match(name)) and not _WRITE_VERBS.search(name.split("_", 1)[1])
+    """A name-based guess: a read verb first, and no write word anywhere in the name.
+
+    An HTTP method other than GET or HEAD always rules it out.
+    """
+    if tool.method and tool.method.upper() not in {"GET", "HEAD"}:
+        return False
+    tokens = tool.name.lower().split("_")
+    return tokens[0] in _READ_FIRST and not _WRITE_TOKENS & set(tokens[1:])
 
 
 def label_plan(plan: ServerPlan) -> list[str]:
@@ -66,8 +77,8 @@ def _dotted(node: ast.expr) -> str:
     return ".".join(reversed(parts))
 
 
-def _is_tool_decorator(node: ast.expr) -> ast.Call | bool:
-    """True for bare ``@mcp.tool``, the Call for ``@mcp.tool(...)``, False for anything else."""
+def _tool_decorator(node: ast.expr) -> ast.Call | bool:
+    """The Call for ``@mcp.tool(...)``, True for bare ``@mcp.tool``, False for anything else."""
     target = node.func if isinstance(node, ast.Call) else node
     if not (isinstance(target, ast.Attribute) and target.attr == "tool"):
         return False
@@ -75,109 +86,154 @@ def _is_tool_decorator(node: ast.expr) -> ast.Call | bool:
 
 
 def add_read_only_annotations(source: str, plan: ServerPlan) -> str:
-    """Add ``annotations={...}`` to tools the plan labels read-only, when the code has none."""
+    """Add ``annotations={...}`` to tools the plan labels read-only, when the code has none.
+
+    The decorator is rebuilt from its syntax tree, so multi-line calls and trailing commas
+    cannot be corrupted. If the result does not parse, the source is returned unchanged.
+    """
     wanted = {t.name for t in plan.tools if t.read_only_hint is True}
     if not wanted:
         return source
     try:
         tree = ast.parse(source)
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         return source
-    lines = source.splitlines(keepends=True)
-    edits: list[tuple[int, int, str]] = []  # (line index, end column, text) applied bottom-up
+    lines = _LINE.findall(source)
+    edits: list[tuple[int, int, str]] = []  # (first line, last line, new text), 0-based
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) or node.name not in wanted:
             continue
         for deco in node.decorator_list:
-            found = _is_tool_decorator(deco)
-            if found is False:
+            found = _tool_decorator(deco)
+            if found is False or deco.end_lineno is None:
                 continue
-            literal = ", ".join(f'"{k}": {v}' for k, v in _HINTS.items())
-            if found is True:
-                assert isinstance(deco, ast.Attribute) and deco.end_lineno
-                edits.append(
-                    (deco.end_lineno - 1, deco.end_col_offset or 0, f"(annotations={{{literal}}})")
-                )
-            elif isinstance(found, ast.Call) and not any(
-                k.arg == "annotations" for k in found.keywords
-            ):
-                if found.end_lineno is None:
+            if isinstance(found, ast.Call):
+                if any(k.arg == "annotations" for k in found.keywords):
                     continue
-                inner = bool(found.args or found.keywords)
-                edits.append(
-                    (
-                        found.end_lineno - 1,
-                        (found.end_col_offset or 1) - 1,
-                        (", " if inner else "") + f"annotations={{{literal}}}",
-                    )
-                )
-    for index, column, text in sorted(edits, reverse=True):
-        encoded = lines[index].encode()
-        lines[index] = (encoded[:column] + text.encode() + encoded[column:]).decode()
-    return "".join(lines)
+                head = ast.unparse(found)[:-1]  # the call without its closing parenthesis
+                joined = ", " if found.args or found.keywords else ""
+                text = f"{head}{joined}annotations={_HINTS})"
+            else:
+                text = f"{ast.unparse(deco)}(annotations={_HINTS})"
+            first = lines[deco.lineno - 1]
+            indent = first[: len(first) - len(first.lstrip())]
+            ending = "\r\n" if lines[deco.end_lineno - 1].endswith("\r\n") else "\n"
+            edits.append((deco.lineno - 1, deco.end_lineno - 1, f"{indent}@{text}{ending}"))
+    for first_line, last_line, text in sorted(edits, reverse=True):
+        lines[first_line : last_line + 1] = [text]
+    result = "".join(lines)
+    try:
+        ast.parse(result)
+    except (SyntaxError, ValueError):
+        return source
+    return result
 
 
-def _declares_read_only(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+def _read_only_declared(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     for deco in func.decorator_list:
-        if isinstance(deco, ast.Call) and _is_tool_decorator(deco):
-            for keyword in deco.keywords:
-                if keyword.arg == "annotations" and isinstance(keyword.value, ast.Dict):
-                    for key, value in zip(keyword.value.keys, keyword.value.values, strict=False):
-                        if (
-                            isinstance(key, ast.Constant)
-                            and key.value == "readOnlyHint"
-                            and isinstance(value, ast.Constant)
-                            and value.value is True
-                        ):
-                            return True
+        if not (isinstance(deco, ast.Call) and _tool_decorator(deco)):
+            continue
+        for keyword in deco.keywords:
+            if keyword.arg != "annotations":
+                continue
+            value = keyword.value
+            if isinstance(value, ast.Dict):
+                pairs = zip(value.keys, value.values, strict=False)
+                if any(
+                    isinstance(k, ast.Constant)
+                    and k.value == "readOnlyHint"
+                    and isinstance(v, ast.Constant)
+                    and v.value is True
+                    for k, v in pairs
+                ):
+                    return True
+            if isinstance(value, ast.Call) and any(
+                k.arg in {"readOnlyHint", "read_only_hint"}
+                and isinstance(k.value, ast.Constant)
+                and k.value.value is True
+                for k in value.keywords
+            ):
+                return True
     return False
 
 
-def _write_reason(call: ast.Call) -> str | None:
+def _aliases(tree: ast.Module) -> dict[str, str]:
+    """Local names for imported modules and functions, so `from os import remove` is seen."""
+    found: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found[alias.asname or alias.name.split(".")[0]] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                found[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return found
+
+
+def _sql_text(call: ast.Call) -> str:
+    parts: list[str] = []
+    for arg in call.args:
+        for part in ast.walk(arg):
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                parts.append(part.value)
+    return " ".join(parts)
+
+
+def _write_reason(call: ast.Call, aliases: dict[str, str]) -> str | None:
     name = _dotted(call.func)
-    if name == "open" or name.endswith(".open"):
-        mode = (
-            call.args[1]
-            if len(call.args) > 1
-            else next((k.value for k in call.keywords if k.arg == "mode"), None)
-        )
+    head, _, rest = name.partition(".")
+    resolved = f"{aliases[head]}.{rest}".rstrip(".") if head in aliases else name
+    attr = call.func.attr if isinstance(call.func, ast.Attribute) else resolved
+    if resolved == "open" or attr == "open":
+        method_style = isinstance(call.func, ast.Attribute) and resolved != "io.open"
+        position = 0 if method_style else 1
+        mode = call.args[position] if len(call.args) > position else None
+        mode = mode or next((k.value for k in call.keywords if k.arg == "mode"), None)
         if (
             isinstance(mode, ast.Constant)
             and isinstance(mode.value, str)
             and set(mode.value) & set("wax+")
         ):
             return f"opens a file for writing ({name})"
-    if name in _WRITE_CALLS:
-        return f"calls {name}"
-    attr = call.func.attr if isinstance(call.func, ast.Attribute) else name
+    if resolved in _WRITE_CALLS:
+        return f"calls {resolved}"
     if isinstance(call.func, ast.Attribute) and attr in _WRITE_ATTRS:
         return f"calls .{attr}()"
-    if (
-        "." in name
-        and attr in _HTTP_WRITES
-        and name.split(".")[0] in {"requests", "httpx", "client", "session"}
-    ):
+    if isinstance(call.func, ast.Attribute) and attr in _HTTP_WRITES:
         return f"sends an HTTP {attr.upper()} ({name})"
-    if attr in {"execute", "executemany", "executescript"}:
-        text = " ".join(
-            a.value for a in call.args if isinstance(a, ast.Constant) and isinstance(a.value, str)
-        )
-        if _SQL_WRITE.search(text):
-            return "runs a SQL statement that changes data"
+    if attr in {"execute", "executemany", "executescript"} and _SQL_WRITE.search(_sql_text(call)):
+        return "runs a SQL statement that changes data"
     return None
 
 
 def find_label_conflicts(source: str) -> list[tuple[str, str]]:
-    """Tools labelled read-only whose body appears to write. Returns (tool name, reason)."""
+    """Tools labelled read-only whose body, or a same-file helper it calls, appears to write.
+
+    Returns (tool name, reason). A partial check: it finds the common forms, not every write.
+    """
     try:
         tree = ast.parse(source)
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         return []
+    aliases = _aliases(tree)
+    funcs = {
+        n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+
+    def reason(func: ast.FunctionDef | ast.AsyncFunctionDef, seen: frozenset[str]) -> str | None:
+        for child in ast.walk(func):
+            if not isinstance(child, ast.Call):
+                continue
+            if found := _write_reason(child, aliases):
+                return found
+            callee = child.func.id if isinstance(child.func, ast.Name) else None
+            if callee and callee in funcs and callee not in seen and callee != func.name:
+                if inner := reason(funcs[callee], seen | {func.name, callee}):
+                    return f"via {callee}(): {inner}"
+        return None
+
     found: list[tuple[str, str]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and _declares_read_only(node):
-            for child in ast.walk(node):
-                if isinstance(child, ast.Call) and (reason := _write_reason(child)):
-                    found.append((node.name, reason))
-                    break
+    for name, func in funcs.items():
+        if _read_only_declared(func) and (why := reason(func, frozenset({name}))):
+            found.append((name, why))
     return sorted(found)

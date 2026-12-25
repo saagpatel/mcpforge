@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Tools that only read now get `readOnlyHint` in the plan, the prompts and the generated code, and
-  `generate` prints a "Label mismatch" line naming any tool that is labelled read only but whose
-  code appears to write.
+- Tools whose names and methods suggest they only read now get `readOnlyHint` in the plan, the
+  prompts and the generated code. This is a name-based guess. `generate` prints a "Label
+  mismatch" line naming any labelled tool whose code (or a helper in the same file) shows a write
+  it recognises. The check is partial.
 
 ## [0.5.0] - Unreleased
 
