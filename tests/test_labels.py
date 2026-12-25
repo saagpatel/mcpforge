@@ -209,7 +209,7 @@ def test_file_reader_example_is_labelled_and_clean_and_a_planted_copy_is_caught(
     assert find_label_conflicts(source) == []
     planted = source.replace(
         "    d = _safe_path(directory)\n",
-        '    d = _safe_path(directory)\n    Path("listing.log").write_text("x", encoding="utf-8")\n',
+        '    d = _safe_path(directory)\n    Path("listing.log").write_text("x")\n',
         1,
     )
     assert planted != source
