@@ -41,7 +41,8 @@ def refuse_links(
     A link, also a hard link, can lead to a file outside the project. The project folder
     itself may be one. The default names are the files of `update` and self-heal. This finds
     links that are there; it does not protect against a program that changes the folder at the
-    same time.
+    same time, nor against the project's own code during `uv sync`, which already has all the
+    user's rights.
     """
     for name in names:
         path = project
