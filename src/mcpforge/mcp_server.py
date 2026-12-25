@@ -25,6 +25,7 @@ from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
+from mcpforge.utils import refuse_links
 from mcpforge.validator import uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
@@ -248,7 +249,9 @@ async def update(
     """
     client = _get_client(model, provider)
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
+    refuse_links(out_dir)
     server_code, test_code = await update_server(out_dir, request, client)
+    refuse_links(out_dir)
     (out_dir / "server.py").write_text(server_code, encoding="utf-8")
     (out_dir / "test_server.py").write_text(test_code, encoding="utf-8")
     sync_err = await uv_sync(out_dir)
