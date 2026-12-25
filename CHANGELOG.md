@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
   They could load code from the current folder or make lint overwrite a file. Ruff no
   longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails lint.
+  After `pip install --user -e`, ruff is no longer found: install mcpforge in an
+  environment of its own.
 
 ### Fixed
 
