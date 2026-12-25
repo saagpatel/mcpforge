@@ -140,6 +140,7 @@ class TestMcpServerTools:
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
         (tmp_path / "server.py").write_text("code")
         (tmp_path / ".venv").mkdir()
+        (tmp_path / ".venv" / "pyvenv.cfg").touch()
         with (
             patch(
                 "mcpforge.mcp_server.validate_server",

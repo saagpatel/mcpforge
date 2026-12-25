@@ -676,6 +676,7 @@ async def test_validate_failed_pytest_verdict(tmp_path, monkeypatch, output, exp
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     (tmp_path / "server.py").write_text(VALID_SERVER)
     (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "pyvenv.cfg").touch()
     proc = FakeProcess(returncode=1, stdout=output)
     with (
         patch("mcpforge.validator.check_lint", return_value=[]),

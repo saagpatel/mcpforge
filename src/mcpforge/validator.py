@@ -10,13 +10,16 @@ import ast
 import asyncio
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
+import tomllib
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import UV_RUN, sandboxed_command
+from mcpforge.sandbox import UV_RUN, ruff_env, sandboxed_command, uv_env
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -42,9 +45,12 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
     try:
-        # -P: without it, a ruff.py in the current folder would run instead of ruff.
+        # -P and ruff_env: a ruff.py in the current folder must not run instead of ruff.
+        # --no-cache: the project's settings could put ruff's cache anywhere.
+        ruff = [sys.executable, "-P", "-m", "ruff", "check", "--no-cache", "--output-format=json"]
         result = subprocess.run(
-            [sys.executable, "-P", "-m", "ruff", "check", "--output-format=json", str(file_path)],
+            [*ruff, str(file_path)],
+            env=ruff_env(),
             capture_output=True,
             text=True,
             timeout=30,
@@ -62,7 +68,7 @@ def check_lint(file_path: Path) -> list[str]:
         return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
     except (json.JSONDecodeError, KeyError):
         raw = (result.stdout or result.stderr).strip()
-        return [raw] if raw else []
+        return [raw or f"ruff exited with status {result.returncode}"]
 
 
 def check_packages(plan: ServerPlan) -> str | None:
@@ -78,6 +84,66 @@ def check_packages(plan: ServerPlan) -> str | None:
             f"Add them to KNOWN_PACKAGES in models.py after manual review."
         )
     return None
+
+
+def _tables(folder: Path) -> tuple[bool, dict]:
+    """Whether the folder's pyproject.toml has a [project] table, and its [tool.uv] table."""
+    path = folder / "pyproject.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        uv = data.get("tool", {}).get("uv", {})
+        workspace = uv.get("workspace", {})
+        lists = workspace.get("members", []), workspace.get("exclude", [])
+        if not all(isinstance(x, list) and all(isinstance(e, str) for e in x) for x in lists):
+            raise ValueError("workspace members and exclude have to be lists of strings")
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise ValueError(f"Cannot read {path}: {exc}") from exc
+    return "project" in data, uv
+
+
+def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        return any(_matches(parts[i:], pattern[1:]) for i in range(len(parts) + 1))
+    return bool(parts) and fnmatchcase(parts[0], pattern[0]) and _matches(parts[1:], pattern[1:])
+
+
+def _project_root(folder: Path) -> Path | None:
+    """The folder whose .venv `uv run` uses, or None outside a project uv manages."""
+    projects = [path for path in (folder, *folder.parents) if (path / "pyproject.toml").is_file()]
+    if not projects:
+        return None
+    has_project, uv = _tables(projects[0])
+    if not has_project:
+        return projects[0]
+    if uv.get("managed") is False:
+        return None
+    if "workspace" not in uv and len(projects) > 1:
+        workspace = _tables(projects[1])[1].get("workspace", {})
+        parts = projects[0].relative_to(projects[1]).parts
+
+        def listed(key: str) -> bool:
+            return any(_matches(parts, Path(entry).parts) for entry in workspace.get(key, []))
+
+        if listed("members") and not listed("exclude"):
+            return projects[1]
+    return projects[0]
+
+
+def project_environment(output_dir: Path) -> Path | None:
+    """The environment `uv run` would use for this folder, or None if there is none yet.
+
+    Starts nothing. Raises ValueError with the reason when a pyproject.toml is unreadable."""
+    folder = output_dir.resolve()
+    root = _project_root(folder)
+    if root is not None:
+        found = [root / (os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv")]
+    elif active := os.environ.get("VIRTUAL_ENV"):
+        found = [folder / active]
+    else:
+        found = [path / ".venv" for path in (folder, *folder.parents)]
+    return next((path for path in found if (path / "pyvenv.cfg").is_file()), None)
 
 
 async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | None:
@@ -97,6 +163,7 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
             "uv",
             "sync",
             cwd=output_dir.resolve(),
+            env=uv_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -129,6 +196,7 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=output_dir.resolve(),
+        env=uv_env(),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -157,6 +225,7 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=output_dir.resolve(),
+        env=uv_env(),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )

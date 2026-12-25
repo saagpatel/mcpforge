@@ -20,22 +20,20 @@ UV_RUN = ("uv", "run", "--no-sync", "--cache-dir", ".uv-cache")
 
 
 # macOS seatbelt profile: deny-default, allow only what's needed.
-# {output_dir} is replaced at runtime with the actual output directory.
-def _build_seatbelt_profile(output_dir: Path) -> str:
+# The output directory is a parameter, so a quote in its name cannot add rules.
+def _build_seatbelt_profile() -> str:
     """Build a macOS seatbelt profile for sandboxing generated code execution.
 
     Allows file writes to: output dir, temp dirs.
     Denies: network access.
     """
-    resolved_output = str(output_dir.resolve())
-
-    return f"""\
+    return """\
 (version 1)
 (deny default)
 (allow file-read*)
 (allow file-write*
     (literal "/dev/null")
-    (subpath "{resolved_output}")
+    (subpath (param "OUTPUT_DIR"))
     (subpath "/private/var/folders")
     (subpath "/var/folders")
     (subpath "/tmp")
@@ -64,8 +62,21 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     if _SANDBOX_DISABLED or sys.platform != "darwin":
         return cmd
 
-    profile = _build_seatbelt_profile(output_dir)
-    return ["sandbox-exec", "-p", profile, *cmd]
+    folder = f"OUTPUT_DIR={output_dir.resolve()}"
+    return ["sandbox-exec", "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
+
+
+def uv_env() -> dict[str, str]:
+    """The environment for uv, without the settings that point it at another project."""
+    return {k: v for k, v in os.environ.items() if k not in {"UV_PROJECT", "UV_WORKING_DIR"}}
+
+
+def ruff_env() -> dict[str, str]:
+    """The environment for `python -P -m ruff`: PYTHONPATH names mcpforge's own folder only.
+
+    Modules from the current folder, which PYTHONPATH can name, stay out. Our own folder
+    has to be there for `pip install --target`."""
+    return {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
 
 
 def is_sandbox_enabled() -> bool:

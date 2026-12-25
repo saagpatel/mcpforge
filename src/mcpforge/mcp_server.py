@@ -25,7 +25,7 @@ from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
-from mcpforge.validator import uv_sync, validate_server
+from mcpforge.validator import project_environment, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -40,13 +40,15 @@ from mcpforge.writer import (
 # this server to the network. Real environment variables, FASTMCP_ENV_FILE too, still count.
 _chosen_env_file = os.environ.get("FASTMCP_ENV_FILE")
 os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
-
-from fastmcp import FastMCP  # noqa: E402
-from fastmcp.exceptions import ToolError  # noqa: E402
-
-# Programs started from here, such as a generated server's tests, keep reading their own.
-if _chosen_env_file is None:
-    del os.environ["FASTMCP_ENV_FILE"]
+try:
+    from fastmcp import FastMCP
+    from fastmcp.exceptions import ToolError
+finally:
+    # Programs started from here, such as a generated server's tests, keep reading their own.
+    if _chosen_env_file is None:
+        del os.environ["FASTMCP_ENV_FILE"]
+    else:
+        os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file
 
 mcp = FastMCP(
     "mcpforge",
@@ -274,16 +276,20 @@ async def validate(server_path: str) -> dict:
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
     if (out_dir / "src" / "server.ts").exists() and not (out_dir / "server.py").exists():
         result = await validate_server_ts(out_dir)
-    elif (out_dir / ".venv").is_dir():
-        result = await validate_server(out_dir)
     else:
         # Installing runs the project's build code outside the sandbox, so not from here.
-        result = ValidationNotRunResult(
-            errors=[
-                "The project's dependencies are not installed. Installing can run code from "
-                "the project: review it, run `uv sync` in its folder, then validate again."
-            ]
+        reason = (
+            "The project's dependencies are not installed. Installing can run code from "
+            "the project: review it, run `uv sync` in its folder, then validate again."
         )
+        try:
+            installed = project_environment(out_dir) is not None
+        except ValueError as exc:
+            installed, reason = False, str(exc)
+        if installed:
+            result = await validate_server(out_dir)
+        else:
+            result = ValidationNotRunResult(errors=[reason])
     response = {
         "valid": _validation_passed(result),
         "structurally_valid": result.is_valid,
