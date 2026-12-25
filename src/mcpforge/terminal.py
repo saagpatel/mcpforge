@@ -37,6 +37,14 @@ class Terminal(Console):
 class Commands(click.Group):
     """The same for the errors that click prints."""
 
+    def make_context(self, *args, **kwargs) -> click.Context:
+        """Errors in the options of the command itself, before anything is invoked."""
+        try:
+            return super().make_context(*args, **kwargs)
+        except click.ClickException as exc:
+            exc.message = visible(exc.message)
+            raise
+
     def invoke(self, ctx: click.Context) -> object:
         try:
             return super().invoke(ctx)

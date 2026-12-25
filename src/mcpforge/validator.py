@@ -15,7 +15,14 @@ import subprocess
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import RUFF_MISSING, UV_RUN, ruff_command, ruff_env, sandboxed_command
+from mcpforge.sandbox import (
+    RUFF_MISSING,
+    UV_RUN,
+    ruff_command,
+    ruff_env,
+    ruff_is_missing,
+    sandboxed_command,
+)
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -59,7 +66,7 @@ def check_lint(file_path: Path) -> list[str]:
         return [RUFF_MISSING]
     if result.returncode == 0:
         return []
-    if "No module named ruff" in result.stderr:
+    if ruff_is_missing(result.stderr):
         return [RUFF_MISSING]
     try:
         violations = json.loads(result.stdout)
@@ -147,6 +154,20 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
         return False, "Import check timed out after 30 seconds"
 
 
+NO_PYTEST = "pytest is not installed in the project's environment, so its tests did not run"
+
+# `uv run pytest` takes a pytest from PATH if the project's environment has none. This runs only
+# the command in the folder where the environment's Python has its commands.
+_OWN_PYTEST = f"""\
+import os, subprocess, sys, sysconfig
+name = "pytest.exe" if os.name == "nt" else "pytest"
+own = os.path.join(sysconfig.get_path("scripts"), name)
+if not os.path.isfile(own):
+    sys.exit({NO_PYTEST!r})
+sys.exit(subprocess.call([own, *sys.argv[1:]]))
+"""
+
+
 async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     """Run pytest on the generated test_server.py.
 
@@ -156,7 +177,8 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    base_cmd = [*UV_RUN, "pytest", "test_server.py", "-v", "--tb=short"]
+    own_pytest = ["python", "-I", "-c", _OWN_PYTEST]
+    base_cmd = [*UV_RUN, *own_pytest, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -325,6 +347,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir)
+    if not tests_run and NO_PYTEST in test_output:
+        errors.append(NO_PYTEST)
 
     return ValidationResult(
         syntax_ok=True,

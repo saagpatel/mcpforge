@@ -87,6 +87,8 @@ def test_what_goes_around_the_helper_is_caught(monkeypatch) -> None:
     assert SHOWN in run.stderr and "\x1b" not in run.stderr
     run = CliRunner().invoke(cli, ["validate", "x", BAD])
     assert SHOWN in run.stderr and "\x1b" not in run.stderr
+    run = CliRunner().invoke(cli, ["--no-such\x1b]0;t\x07"])
+    assert "\\x1b]0;t\\x07" in run.stderr and "\x1b" not in run.stderr
 
 
 @pytest.mark.parametrize("kind", [ValidationResult, ValidationNotRunResult])

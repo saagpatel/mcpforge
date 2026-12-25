@@ -26,7 +26,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links
-from mcpforge.validator import uv_sync, validate_server
+from mcpforge.validator import NO_PYTEST, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -45,7 +45,9 @@ os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
 from fastmcp import FastMCP  # noqa: E402
 from fastmcp.exceptions import ToolError  # noqa: E402
 
-# Programs started from here, such as a generated server's tests, keep reading their own.
+# Programs started from here, such as a generated server's tests, keep reading their own. If
+# the variable was set but empty, os.devnull stays: Windows can't hand on an empty variable,
+# and without one they would read the project's .env after all.
 if _chosen_env_file is None:
     del os.environ["FASTMCP_ENV_FILE"]
 
@@ -224,6 +226,8 @@ async def generate(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     if isinstance(result, TypeScriptWriteOnlyResult):
         response.update(
             generation_completed=True,
@@ -265,6 +269,8 @@ async def update(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     return response
 
 
@@ -299,6 +305,8 @@ async def validate(server_path: str) -> dict:
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     return response
 
 
@@ -343,13 +351,18 @@ async def doctor(workspace_path: str = "") -> dict:
 
 @mcp.tool
 async def list_generated_servers(workspace_path: str = "", recursive: bool = True) -> dict:
-    """List generated mcpforge servers in a workspace."""
+    """List generated mcpforge servers in a workspace.
+
+    `skipped` names folders that could not be read, with the reason.
+    """
     workspace = _resolve_workspace_path(workspace_path, must_exist=True)
     if not workspace.is_dir():
         raise ToolError(f"Discovery workspace must be a directory: {workspace}")
-    servers = find_servers(workspace, recursive=recursive)
+    skipped: list[str] = []
+    servers = find_servers(workspace, recursive=recursive, skipped=skipped)
     return {
         "root": str(workspace),
+        "skipped": skipped,
         "servers": [
             {
                 "path": str(server.path),

@@ -45,7 +45,7 @@ def test_env_file_in_the_current_folder_is_ignored(folder: Path) -> None:
 
 
 def test_an_empty_env_file_variable_does_not_bring_it_back(folder: Path) -> None:
-    assert _settings(folder, FASTMCP_ENV_FILE="")[:2] == ["stdio", "127.0.0.1"]
+    assert _settings(folder, FASTMCP_ENV_FILE="") == ["stdio", "127.0.0.1", os.devnull]
 
 
 def test_real_variables_and_a_named_file_still_count(folder: Path) -> None:

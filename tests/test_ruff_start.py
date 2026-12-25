@@ -165,6 +165,8 @@ def test_a_ruff_program_in_the_home_folder_is_not_started(
     tmp_path: Path, bare: Path, monkeypatch
 ) -> None:
     """ruff's module is there, but its program is not."""
+    if (Path(sys.base_prefix) / "bin" / "ruff").exists():
+        pytest.skip("the Python in use has a ruff of its own, which is a trusted place")
     module = Path(ruff.__file__).parent
     shutil.copytree(module, bare / "ruff", ignore=shutil.ignore_patterns("__pycache__"))
     programs = tmp_path / "home" / ".local" / "bin"
@@ -172,7 +174,29 @@ def test_a_ruff_program_in_the_home_folder_is_not_started(
     (programs / "ruff").symlink_to(shutil.which("true"))  # it would find no error
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "server.py").write_text("import os\n")
-    assert check_lint(tmp_path / "server.py") != []
+    assert check_lint(tmp_path / "server.py") == [sandbox.RUFF_MISSING]
+    assert _bundled_ruff()["detail"] == sandbox.RUFF_MISSING
+
+
+@pytest.mark.parametrize(("platform", "usual"), [("win32", "nt"), ("linux", "posix_prefix")])
+def test_the_users_folder_is_never_searched_for_ruff(
+    tmp_path: Path, platform: str, usual: str
+) -> None:
+    """ruff's module asks sysconfig for the user's scheme; HOME or APPDATA would choose it."""
+    (tmp_path / "ruff").mkdir()
+    (tmp_path / "ruff" / "__init__.py").touch()
+    (tmp_path / "ruff" / "__main__.py").write_text(
+        "import sysconfig\nprint(sysconfig.get_preferred_scheme('user'))\n"
+    )
+    imports, rest = sandbox._RUN_RUFF.split("\n", 1)
+    code = f"{imports}\nsys.platform = {platform!r}\n{rest}"
+    run = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", code, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.stdout.strip() == usual, run.stderr
 
 
 def test_a_link_keeps_its_name_for_the_projects_rules(tmp_path: Path) -> None:

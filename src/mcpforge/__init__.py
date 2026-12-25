@@ -10,7 +10,7 @@ from mcpforge.models import (
     ValidationResult,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 __all__ = [
     "PromptDef",
     "ResourceDef",

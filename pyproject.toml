@@ -1,6 +1,6 @@
 [project]
 name = "fastmcp-builder"
-version = "0.4.0"
+version = "0.4.1"
 description = "Generate complete, runnable FastMCP 3.x MCP servers from plain-English descriptions"
 authors = [
     { name = "saagpatel" },
