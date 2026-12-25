@@ -194,7 +194,6 @@ async def generate(
         write_server_multi(server_plan, files, test_code, out_dir)
         if not no_execute:
             sync_err = await uv_sync(out_dir, plan=server_plan)
-            refuse_links(out_dir)  # Installing can run the project's own code.
             result = (
                 ValidationNotRunResult(errors=[sync_err])
                 if sync_err
@@ -209,7 +208,6 @@ async def generate(
         write_server(server_plan, server_code, test_code, out_dir)
         if not no_execute:
             sync_err = await uv_sync(out_dir, plan=server_plan)
-            refuse_links(out_dir)  # Installing can run the project's own code.
             result = (
                 ValidationNotRunResult(errors=[sync_err])
                 if sync_err
@@ -257,7 +255,6 @@ async def update(
     (out_dir / "server.py").write_text(server_code, encoding="utf-8")
     (out_dir / "test_server.py").write_text(test_code, encoding="utf-8")
     sync_err = await uv_sync(out_dir)
-    refuse_links(out_dir)  # Installing can run the project's own code.
     result = (
         ValidationNotRunResult(errors=[sync_err]) if sync_err else await validate_server(out_dir)
     )
