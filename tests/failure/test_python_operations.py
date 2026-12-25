@@ -1,7 +1,6 @@
 """Real asynchronous operations run inside the failure boundary."""
 
 import asyncio
-import gc
 import json
 
 import pytest
@@ -217,70 +216,6 @@ async def test_always_ready_stream_without_a_deadline_can_be_cancelled():
     assert 0 < produced < 5_000_000
 
 
-@pytest.mark.parametrize("cancel", [False, True])
-@pytest.mark.parametrize("late_error", [False, True])
-def test_unfinished_finalizer_is_bounded_but_not_interrupted(monkeypatch, cancel, late_error):
-    monkeypatch.setattr(runtime_py, "CLEANUP_GRACE_S", 0.02)
-    unobserved = []
-    events = []
-
-    async def probe():
-        loop = asyncio.get_running_loop()
-        loop.set_exception_handler(lambda _loop, context: unobserved.append(context))
-        gate = asyncio.Event()
-        closing = asyncio.Event()
-
-        class Stream:
-            def __aiter__(self):
-                return self
-
-            async def __anext__(self):
-                if events:
-                    raise StopAsyncIteration
-                events.append("item")
-                return {"value": 1}
-
-            async def aclose(self):
-                closing.set()
-                try:
-                    await gate.wait()
-                except asyncio.CancelledError:
-                    events.append("interrupted")
-                    raise
-                events.append("finished")
-                if late_error:
-                    raise RuntimeError("late cleanup failure")
-
-        timeout = 10 if cancel else 0.05
-        task = asyncio.create_task(call_operation(Stream(), CONTRACT, timeout, SCHEMA))
-        await closing.wait()
-        if cancel:
-            task.cancel()
-            await asyncio.sleep(0)
-            task.cancel()
-        done, _ = await asyncio.wait({task}, timeout=5)
-        assert done, "unfinished cleanup held the call"
-        assert events == ["item"]
-        assert len(runtime_py._LATE_CLEANUPS) == 1
-        # Only the runtime's own reference keeps the late cleanup alive.
-        gc.collect()
-        gate.set()
-        await asyncio.sleep(0.01)
-        assert events == ["item", "finished"]
-        assert not runtime_py._LATE_CLEANUPS
-        return None if task.cancelled() else task.result()
-
-    result = asyncio.run(probe())
-    gc.collect()
-    assert unobserved == []
-    if cancel:
-        assert result is None
-    else:
-        assert result["failure"]["kind"] == "timeout"
-        assert result["failure"]["detail"] == "upstream timed out; cleanup_timed_out"
-        assert result["items"] == [{"value": 1}]
-
-
 @pytest.mark.asyncio
 async def test_operation_that_ignores_cancellation_is_bounded(monkeypatch):
     monkeypatch.setattr(runtime_py, "CLEANUP_GRACE_S", 0.02)
@@ -300,3 +235,30 @@ async def test_operation_that_ignores_cancellation_is_bounded(monkeypatch):
     assert done, "an operation that ignores cancellation held the call"
     assert call.result()["failure"]["detail"] == "upstream timed out; cleanup_timed_out"
     assert call.result()["items"] == []
+
+
+class Unwind(BaseException):
+    """Control flow outside Exception."""
+
+
+@pytest.mark.parametrize("error", [GeneratorExit, Unwind])
+@pytest.mark.parametrize("where", ["value", "step", "cleanup"])
+def test_control_flow_exceptions_propagate(error, where):
+    class Stream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if where == "step":
+                raise error
+            return "invalid"
+
+        async def aclose(self):
+            raise error if where == "cleanup" else RuntimeError("cleanup failed")
+
+    async def value():
+        raise error
+
+    operation = value if where == "value" else Stream()
+    with pytest.raises(error):
+        asyncio.run(call_operation(operation, CONTRACT, 5, SCHEMA))

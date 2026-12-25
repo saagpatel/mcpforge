@@ -162,7 +162,12 @@ const yieldEveryMs = 10;
  *
  * `operation` receives an AbortSignal and may return a single value or an
  * async iterable. Streamed values are validated as they arrive, so allowed
- * partial results survive timeout and malformed-data outcomes.
+ * partial results survive timeout and malformed-data outcomes. A `timeoutMs` of
+ * Infinity means no deadline.
+ *
+ * docs/FAILURE-SEMANTICS.md has the table of states this follows. Only accept(),
+ * finish(), fail() and cancel() change the result, and only while the call is open.
+ * fail() and cancel() close it, disarm the deadline and let go of the item buffer.
  */
 export async function callOperation(
   operation: Operation,
@@ -172,29 +177,52 @@ export async function callOperation(
   options: RuntimeOptions = {},
 ): Promise<Outcome> {
   const controller = new AbortController();
-  const items: unknown[] = [];
   const deadline = performance.now() + Math.max(0, timeoutMs);
-  const interrupted = Symbol("interrupted");
-  // The first failure decides the outcome. It is recorded before the stream is
-  // closed, so nothing that happens during cleanup can replace it.
-  let first: FailureKind | undefined;
+  let items: unknown[] = [];
+  let outcome: Outcome | undefined;
+  let closed = false;
+  let cancelled = false;
+  // Whether the operation has a step in flight that an abort may interrupt.
+  let stepping = false;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let announce!: () => void;
-  const failed = new Promise<void>((resolve) => { announce = resolve; });
-  const fail = (kind: FailureKind) => {
-    first ??= kind;
+  const closing = new Promise<void>((resolve) => { announce = resolve; });
+
+  // Work that never suspends can starve the timer that watches the deadline.
+  const late = () => performance.now() >= deadline;
+  const close = (kind: FailureKind) => {
+    outcome = errorOutcome(contract, kind, items, failureDetails[kind] ?? "upstream failed");
+    items = [];
+    closed = true;
+    clearTimeout(timeoutId);
     announce();
   };
-  const onAbort = () => {
-    fail("cancelled");
-    controller.abort("cancelled");
+  /** Record the first failure. After the deadline that is always the timeout. */
+  const fail = (kind: FailureKind) => {
+    if (!closed) close(late() ? "timeout" : kind);
   };
-  if (options.signal?.aborted) onAbort();
-  options.signal?.addEventListener("abort", onAbort, { once: true });
+  /** Take the end of the stream or of its cleanup, if it is in time. */
+  const finish = () => {
+    if (late()) fail("timeout");
+  };
+  /** Take a value that arrived in time. */
+  const accept = (value: unknown) => {
+    finish();
+    if (closed) return;
+    if (schemaError(value, responseSchema)) fail("malformed");
+    else items.push(value);
+  };
+  /** Cancellation replaces an earlier failure and never returns items. */
+  const cancel = () => {
+    cancelled = true;
+    close("cancelled");
+    if (stepping) controller.abort("cancelled");
+  };
 
   const nextOrAbort = async (iterator: AsyncIterator<unknown>) => {
     let stop!: () => void;
-    const aborted = new Promise<never>((_resolve, reject) => {
-      stop = () => reject(interrupted);
+    const aborted = new Promise<undefined>((resolve) => {
+      stop = () => resolve(undefined);
       controller.signal.addEventListener("abort", stop, { once: true });
     });
     try {
@@ -207,85 +235,79 @@ export async function callOperation(
   };
   const consume = async (iterator: AsyncIterator<unknown>): Promise<void> => {
     let yieldedAt = performance.now();
-    while (true) {
+    while (!closed) {
+      stepping = true;
       const next = await nextOrAbort(iterator);
-      if (controller.signal.aborted) throw interrupted;
-      if (next.done) return;
-      const now = performance.now();
-      if (now >= deadline) {
-        fail("timeout");
-        controller.abort("timeout");
-        return;
-      }
-      if (schemaError(next.value, responseSchema)) return fail("malformed");
-      items.push(next.value);
-      if (now - yieldedAt >= yieldEveryMs) {
+      stepping = false;
+      if (next === undefined || next.done) return finish();
+      accept(next.value);
+      if (performance.now() - yieldedAt >= yieldEveryMs) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        if (controller.signal.aborted) throw interrupted;
         yieldedAt = performance.now();
       }
     }
   };
   const run = async (): Promise<void> => {
+    if (closed) return;
     let iterator: AsyncIterator<unknown> | undefined;
     try {
-      if (controller.signal.aborted) throw interrupted;
+      stepping = true;
       // Retain ownership of the factory after interruption: a late
       // iterable must still be acquired and closed without consuming it.
       const result = typeof operation === "function"
         ? await operation(controller.signal)
         : operation;
+      stepping = false;
       if (result !== null && typeof result === "object" && Symbol.asyncIterator in result) {
         iterator = (result as AsyncIterable<unknown>)[Symbol.asyncIterator]();
-      }
-      if (controller.signal.aborted) throw interrupted;
-      if (iterator) await consume(iterator);
-      else if (schemaError(result, responseSchema)) fail("malformed");
-      else items.push(result);
+        await consume(iterator);
+      } else accept(result);
     } catch (error) {
       fail(failureKind(error));
     } finally {
-      // A single owner awaits cleanup on every exit, including late acquisition.
+      // Nothing aborts the signal from here on until the cleanup has settled.
+      stepping = false;
       if (iterator?.return) await iterator.return();
     }
   };
 
-  const timeoutId = setTimeout(() => {
-    fail("timeout");
-    controller.abort("timeout");
-  }, Math.max(0, timeoutMs));
-  // Observes a cleanup rejection even if shutdown exceeds its budget.
-  const settled = run().catch((error: unknown) => fail(failureKind(error)));
-  let cleanupTimeoutId: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([settled, failed]);
-    if (first === undefined) return { status: "complete", failure: null, items };
-    // Do not release the caller while run() is acquiring/closing its iterator.
-    // A non-cooperative factory or return() may outlive this finite budget;
-    // run() still owns late cleanup.
-    const cleanupTimedOut = await Promise.race([
+  if (options.signal?.aborted) cancel();
+  options.signal?.addEventListener("abort", cancel, { once: true });
+  if (!closed && timeoutMs !== Infinity) {
+    timeoutId = setTimeout(() => {
+      fail("timeout");
+      if (stepping) controller.abort("timeout");
+    }, Math.max(0, timeoutMs));
+  }
+  // The one owner of the run, also after the caller has been released.
+  const settled = run()
+    .then(finish, (error: unknown) => fail(failureKind(error)))
+    .then(() => controller.abort("released"));
+  await Promise.race([settled, closing]);
+  let cleanupTimedOut = false;
+  if (closed) {
+    // A non-cooperative factory or return() may outlive this finite budget.
+    let budgetId: ReturnType<typeof setTimeout> | undefined;
+    cleanupTimedOut = await Promise.race([
       settled.then(() => false),
       new Promise<boolean>((resolve) => {
-        cleanupTimeoutId = setTimeout(() => resolve(true),
-          Math.max(0, options.cleanupTimeoutMs ?? 1000));
+        budgetId = setTimeout(() => resolve(true), Math.max(0, options.cleanupTimeoutMs ?? 1000));
       }),
     ]);
-    // Caller cancellation takes priority while another outcome (including a
-    // cleanup error or timeout) is settling, just as it does in Python.
-    const kind: FailureKind = options.signal?.aborted ? "cancelled" : first;
-    const detail = (failureDetails[kind] ?? "upstream failed") + (cleanupTimedOut ? "; cleanup_timed_out" : "");
-    const outcome = errorOutcome(contract, kind, items, detail);
-    if (kind === "cancelled") {
-      options.onCancelled?.(outcome);
-      throw new Error("cancelled");
-    }
-    return outcome;
-  } finally {
-    clearTimeout(timeoutId);
-    clearTimeout(cleanupTimeoutId);
-    options.signal?.removeEventListener("abort", onAbort);
-    controller.abort("released");
+    clearTimeout(budgetId);
   }
+  clearTimeout(timeoutId);
+  options.signal?.removeEventListener("abort", cancel);
+  // A late run still refers to these variables, so take the result away from it.
+  const result: Outcome = outcome ?? { status: "complete", failure: null, items };
+  outcome = undefined;
+  items = [];
+  if (cleanupTimedOut && result.failure) result.failure.detail += "; cleanup_timed_out";
+  if (cancelled) {
+    options.onCancelled?.(result);
+    throw new Error("cancelled");
+  }
+  return result;
 }
 
 /** Run a descriptor's deterministic script and normalize its outcome.

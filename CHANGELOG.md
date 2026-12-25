@@ -21,8 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Files are written under a temporary name and then renamed. Existing files keep their
-  mode, a failed write leaves the old files, and a hard-linked copy elsewhere keeps its
-  old content.
+  mode, and a hard-linked copy elsewhere keeps its old content. If writing fails, the
+  old files stay. If a rename fails partway, the files renamed before it stay new.
+- `generate` checks the output folder before it generates code. A folder that isn't empty
+  (without `--force`) or a refused link used to be reported only after the model calls.
 - Two files that would end up in one place, through a link or because their names differ
   only in case, are refused before anything is written.
 
@@ -31,18 +33,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Failure contracts: two tools with the same name, such as the OpenAPI operations
   `listItems` and `list_items`, no longer share one retry permission. A write could be
   marked retryable before. `generate` now refuses the plan before it generates code.
-- `init --force` and `contracts pagination-example --force` report a refused path as an
-  error message, not a traceback.
+- `generate`, `init`, `update` and the `contracts` commands report a refused path, a
+  read-only file or a full disk as an error message, not a traceback.
 - `failure_runtime.py` reports an operation's malformed JSON as `malformed`, which is
   never retryable, and its own `TimeoutError` as `timeout`. Both were `upstream_error`.
-- A stream whose items are always ready now stops at its deadline and can be cancelled.
+- Values, items and the end of a stream that arrive after the deadline no longer count,
+  also when the operation held the event loop. A stream whose items are always ready
+  stops at its deadline and can be cancelled.
 - Cleanup that doesn't finish no longer holds a call that failed, timed out or was
   cancelled. The call returns after a limited wait, its detail says `cleanup_timed_out`,
-  and the cleanup goes on in the background.
-- An error or a timeout during cleanup no longer replaces the failure that came first.
-  Malformed data could turn into a retryable `upstream_error` that way.
-- The TypeScript runtime used by the contract fixtures has the same fixes where it was
-  affected.
+  and the cleanup goes on in the background without keeping the items in memory.
+- An error or a timeout while the runtime closes a stream no longer replaces the failure
+  that came first. Malformed data could turn into a retryable `upstream_error` that way.
+  An error from a generator's own `finally` or `async with` can still replace the
+  generator's earlier error.
+- The TypeScript runtime used by the contract fixtures follows the same rules. It no
+  longer aborts the operation's signal while a stream is being closed, and accepts
+  `Infinity` for no deadline.
 - The contract fixture generator (`mcpforge.failure.codegen.generate_server`) refuses a
   folder that isn't empty, writes nothing when a plan can't be rendered, and works from
   async code. `run_fixture` puts each server in a new subfolder of `generated_dir`.

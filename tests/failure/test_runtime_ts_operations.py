@@ -296,7 +296,9 @@ def test_always_ready_stream_stops_at_the_deadline(allowed):
     assert result["status"] == ("incomplete" if allowed else "failed")
     assert (result["items"] > 0) is allowed
     assert result["produced"] < 2_000_000
-    assert result["closed"] is result["aborted"] is True
+    assert result["closed"] is True
+    # No step was in flight, so nothing interrupts the stream's cleanup.
+    assert result["aborted"] is False
 
 
 def test_always_ready_stream_can_be_cancelled():
@@ -310,3 +312,13 @@ def test_always_ready_stream_can_be_cancelled():
     )
     assert result["message"] == "cancelled"
     assert 0 < result["produced"] < 2_000_000
+
+
+def test_infinite_timeout_means_no_deadline():
+    result = run_typescript(
+        "const result = await callOperation(async () => { await new Promise((resolve) => "
+        "setTimeout(resolve, 30)); return 1; }, "
+        "{ retryable: true, partial_result_allowed: true }, Infinity);\n"
+        "process.stdout.write(JSON.stringify(result));"
+    )
+    assert result == {"status": "complete", "failure": None, "items": [1]}

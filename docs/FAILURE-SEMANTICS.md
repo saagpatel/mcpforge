@@ -47,33 +47,48 @@ An operation's own errors keep their kind when the runtime can recognize it:
 | Python `TimeoutError`; TypeScript error named `TimeoutError` (`AbortSignal.timeout()`) | `timeout` |
 | Anything else, including a client library's own timeout class such as `httpx.TimeoutException` | `upstream_error` |
 
-Both runtimes check the deadline for every streamed item. A stream whose items are
-always ready times out like any other: an item that arrives at or after the deadline
-is dropped, and items accepted before it follow the partial-result rule. Such a stream
-also yields to the event loop about every 10 ms, so the caller can cancel it. Code
-that blocks inside one step cannot be interrupted.
+### The states of one call
 
-The first failure decides the outcome. It is recorded before the stream is closed, so
-cleanup that then raises or runs out of time does not change its kind, its retry
-permission or the partial items. Only the caller's own cancellation takes precedence.
-A cleanup error decides the outcome only when nothing failed before it.
+Both runtimes follow this table:
 
-After any failure, both runtimes wait for the stream to close, but only for a limited
-time: `RuntimeOptions.cleanupTimeoutMs` in TypeScript (default 1000 ms) and
-`CLEANUP_GRACE_S` in Python (1 s). If the time runs out, the failure detail ends in
-`cleanup_timed_out`. Cleanup is not cancelled then: it goes on, and its late result or
-error is observed. A cancelled call still raises. In TypeScript the wait includes a
-factory that has not yet returned its iterable; a late iterable is still closed. The
-limit cannot force an uncooperative operation to stop.
+| State | Deadline | Items | Operation |
+|---|---|---|---|
+| Open: a value, an item or the end is awaited | Running | Added to the call's buffer when they arrive in time | Owned by the call. The deadline or the caller's cancellation interrupts a step in flight |
+| Closing after a good end: the stream's cleanup runs | Still running. Passing it is a failure | Kept in the buffer | Not interrupted |
+| Failed: the first failure is recorded | Stopped. The cleanup budget runs instead | Moved to the outcome if the contract allows it, otherwise dropped | Its cleanup is not interrupted |
+| Released: the caller has the outcome, but cleanup outlived its budget | None | None are kept by the runtime | Goes on by itself. Its late result or error is observed and ignored |
+| Settled: the operation and its cleanup have ended | None | None are kept by the runtime | Finished. TypeScript now aborts the operation's signal with the reason `released` |
 
-Python closes the iterator in the operation's own task and context. When a timeout or
-cancellation lands while a stream step is in flight, that step first gets
-`CLEANUP_GRACE_S` to settle before it is cancelled, so a generator already running its
-own finalizer is not interrupted. A step that is still running after the grace is
-cancelled. The limit for the cleanup that follows comes on top, so such a call returns
-at most about two graces later. Closing the event loop ends cleanup that is still
-running. In both runtimes, a stream that ended without a failure waits for its cleanup
-until the deadline, and without a deadline until it is cancelled.
+**Deadline.** Values, items, the end of the stream and the end of its cleanup count only
+if they arrive before the deadline. The clock is checked each time, so work that holds
+the event loop past the deadline still ends in `timeout`. A failure after the deadline is
+a `timeout` too. A stream whose items are always ready yields to the event loop about
+every 10 ms, so the caller can cancel it. Code that blocks inside one step cannot be
+interrupted. For no deadline, pass `None` in Python or `Infinity` in TypeScript.
+
+**First failure.** What happens after the first failure does not change its kind, its
+retry permission or its items. There are two exceptions. The caller's cancellation
+replaces it. In Python, exceptions outside `Exception`, such as `GeneratorExit`, are not
+outcomes and propagate to the caller.
+
+This rule covers the cleanup that the runtime starts itself: `aclose()` in Python and
+`return()` in TypeScript. A `finally` or `async with` block that a generator runs because
+of its own error is part of that generator's step. If it raises, the runtime sees only
+the error that leaves the generator.
+
+**Cleanup budget.** It is `CLEANUP_GRACE_S` in Python (1 s) and
+`RuntimeOptions.cleanupTimeoutMs` in TypeScript (default 1000 ms). If it runs out, the
+failure detail ends in `cleanup_timed_out`. The budget cannot stop an uncooperative
+operation. A stream that ended without a failure and without a deadline waits for its
+cleanup until the caller cancels.
+
+**Interrupting a step.** Python first gives a stream step in flight `CLEANUP_GRACE_S` to
+settle, because the generator may already be running its own finalizer, and then cancels
+it. The cleanup budget comes on top. TypeScript aborts the operation's signal at once and
+goes on to `return()`. A cleanup that needs a signal of its own should not use the
+operation's signal, which stays aborted after such an interruption. In TypeScript a
+factory that returns its iterable late still gets it closed. In Python, closing the event
+loop ends cleanup that is still running.
 
 The examples below are generated from the packaged synthetic upstream fixtures
 and the Python runtime. Regenerate them with
