@@ -92,9 +92,17 @@ def ruff_command(*args: str) -> list[str]:
     return [sys.executable, "-I", "-c", _RUN_RUFF, own_folder, users, *args]
 
 
+# What ruff needs to find the user's own configuration, and to start. Everything else stays
+# out: Python reads _PYTHON_SYSCONFIGDATA_PATH even with -I and could load code from the
+# current folder, and RUFF_OUTPUT_FILE would make ruff overwrite a file.
+_RUFF_VARIABLES = frozenset(
+    "PATH HOME XDG_CONFIG_HOME XDG_CACHE_HOME TMPDIR LANG NO_COLOR SYSTEMROOT USERPROFILE "
+    "APPDATA LOCALAPPDATA TEMP TMP PATHEXT".split()
+)
+
+
 def ruff_env() -> dict[str, str]:
-    """Without ruff's own variables too: RUFF_OUTPUT_FILE would make it overwrite a file."""
-    return {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "RUFF_"))}
+    return {k: v for k, v in os.environ.items() if k in _RUFF_VARIABLES or k.startswith("LC_")}
 
 
 def is_sandbox_enabled() -> bool:

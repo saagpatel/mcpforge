@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from mcpforge import sandbox
+from mcpforge.doctor import _bundled_ruff
 from mcpforge.mcp_server import validate
 from mcpforge.validator import check_lint, uv_sync
 
@@ -115,15 +116,42 @@ def test_the_projects_ruff_settings_change_no_file(
     assert server.read_bytes() == b"import os\n\nx = 1\n"
 
 
-def test_ruffs_own_variables_do_not_reach_it(tmp_path: Path, monkeypatch) -> None:
-    server, sentinel = tmp_path / "server.py", tmp_path / "sentinel"
+def test_only_the_named_variables_reach_ruff(tmp_path: Path, monkeypatch) -> None:
+    server, sentinel, planted = (tmp_path / n for n in ("server.py", "sentinel", "planted"))
     server.write_text("import os\n")
     sentinel.write_bytes(b"kept")
-    monkeypatch.setenv("RUFF_OUTPUT_FILE", str(sentinel))
+    planted.mkdir()
+    code = "open('ran', 'w').close()\nbuild_time_vars = {}\n"
+    (planted / "planted_data.py").write_text(code)
+    monkeypatch.chdir(tmp_path)
+    settings = {
+        "_PYTHON_SYSCONFIGDATA_PATH": "planted",
+        "_PYTHON_SYSCONFIGDATA_NAME": "planted_data",
+        "PYTHONUSERBASE": "planted",
+        "RUFF_OUTPUT_FILE": str(sentinel),
+        "SOMETHING_ELSE": "1",
+    }
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
 
     assert check_lint(server)[0].startswith("F401: ")
+    assert _bundled_ruff()["version"].startswith("ruff ")
     assert sentinel.read_bytes() == b"kept"
-    assert not any(name.startswith("RUFF_") for name in sandbox.ruff_env())
+    assert not (tmp_path / "ran").exists()
+    assert "PATH" in sandbox.ruff_env() and not set(settings) & set(sandbox.ruff_env())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="another folder there")
+def test_the_users_own_ruff_configuration_still_applies(tmp_path: Path, monkeypatch) -> None:
+    server, settings = tmp_path / "server.py", tmp_path / "home" / ".config" / "ruff"
+    server.write_text("import os\n")
+    settings.mkdir(parents=True)
+    (settings / "ruff.toml").write_text('lint.ignore = ["F401"]\n')
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert check_lint(server)[0].startswith("F401: ")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert check_lint(server) == []
 
 
 def test_no_python_setting_runs_code_before_ruff(tmp_path: Path, monkeypatch) -> None:
@@ -146,7 +174,6 @@ def test_no_python_setting_runs_code_before_ruff(tmp_path: Path, monkeypatch) ->
     with patch.object(sandbox, "__file__", str(installed)), patch.object(sys, "executable", python):
         assert check_lint(server)[0].startswith("F401: ")
     assert not (tmp_path / "ran").exists()
-    assert not any(name.startswith("PYTHON") for name in sandbox.ruff_env())
     assert sandbox.ruff_command()[1] == "-I"
 
 
@@ -161,9 +188,15 @@ def test_a_ruff_in_the_users_packages_is_found_last(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(site, "USER_SITE", str(packages))
     assert check_lint(server)[0].startswith("F401: ")
 
-    monkeypatch.chdir(packages.parent)
-    monkeypatch.setattr(site, "USER_SITE", packages.name)
-    assert check_lint(server)[0].startswith("ruff unavailable")
+    # The Python itself may have a ruff, but the one in a relative folder is never taken.
+    stand_in = tmp_path / "relative" / "ruff"
+    stand_in.mkdir(parents=True)
+    (stand_in / "__init__.py").touch()
+    (stand_in / "__main__.py").write_text("raise SystemExit('stand-in')\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(site, "USER_SITE", "relative")
+    assert "stand-in" not in "".join(check_lint(server))
+    assert "relative" not in sandbox.ruff_command()
 
 
 def test_a_link_keeps_its_name_for_the_projects_rules(tmp_path: Path) -> None:
