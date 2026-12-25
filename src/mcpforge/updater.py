@@ -26,14 +26,22 @@ def _read(path: Path) -> bytes | None:
     except OSError as exc:
         reason = linked if os.path.islink(path) else f"Cannot read {path}: {exc.strerror}"
         raise ValueError(reason) from exc
-    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+    try:
+        opened = os.fstat(descriptor)
+        # Windows has no O_NOFOLLOW. So what is there now, links not followed, has to be
+        # the file that was opened.
+        if not os.path.lexists(path) or not os.path.samestat(os.lstat(path), opened):
+            raise ValueError(
+                linked if os.path.islink(path) else f"{path} changed while it was read."
+            )
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError(f"{path} is not a regular file.")
+        if not os.access(path, os.W_OK):
+            raise ValueError(f"{path} is write-protected. Make it writable to update it.")
+        with open(descriptor, "rb", closefd=False) as file:
+            return file.read()
+    finally:
         os.close(descriptor)
-        raise ValueError(f"{path} is not a regular file.")
-    if not os.access(path, os.W_OK):
-        os.close(descriptor)
-        raise ValueError(f"{path} is write-protected. Make it writable to update it.")
-    with open(descriptor, "rb") as file:
-        return file.read()
 
 
 def read_project(output_dir: Path) -> tuple[bytes, bytes | None]:

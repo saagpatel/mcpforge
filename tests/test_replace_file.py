@@ -10,10 +10,16 @@ from click.testing import CliRunner
 from mcpforge import mcp_server
 from mcpforge.cli import cli
 from mcpforge.models import ServerPlan, ToolDef, ValidationResult
-from mcpforge.updater import read_project, update_server
+from mcpforge.updater import read_project
 from mcpforge.utils import replace_file
 
 PLAN = ServerPlan(name="X", description="x", tools=[ToolDef(name="a", description="a", params=[])])
+
+
+def _protect(monkeypatch, file: Path) -> None:
+    """Write-protected also for root, who may write everywhere."""
+    real = os.access
+    monkeypatch.setattr(os, "access", lambda path, mode: Path(path) != file and real(path, mode))
 
 
 @pytest.mark.parametrize("command", ["generate", "generate --multi-file", "update"])
@@ -68,17 +74,17 @@ async def test_update_writes_only_over_what_the_model_saw(
     outside.write_text("made-up text")
     files = [project / "server.py", project / "test_server.py"]
     for file in files:
-        file.write_bytes(b"original\n")
+        file.write_bytes(b"original\r\n")
         file.chmod(0o640)
         Path(f"{file}.bak").symlink_to(outside)
 
     def change() -> None:
         if case == "protected":
-            (project / name).chmod(0o440)
+            _protect(monkeypatch, project / name)
         elif case.startswith("edit"):
             (project / name).write_text("my edit")
         elif case.startswith("line ends"):
-            (project / name).write_bytes(b"original\r\n")
+            (project / name).write_bytes(b"original\n")
         elif case != "nothing":
             (project / name).unlink()
             if case == "pipe":
@@ -113,15 +119,17 @@ async def test_update_writes_only_over_what_the_model_saw(
     assert bool(client.mock_calls) == (case == "nothing" or "meanwhile" in case)
     if case == "nothing":
         assert [file.read_text() for file in files] == ["new", "new"]
+        sent = json.loads(client.generate.call_args.kwargs["user_message"])
+        assert (sent["server_code"], sent["test_code"]) == ("original\n", "original\n")
         assert {file.stat().st_mode & 0o777 for file in files} == {0o640}
         if not over_mcp:
             backups = [Path(f"{file}.bak") for file in files]
-            assert [file.read_bytes() for file in backups] == [b"original\n"] * 2
+            assert [file.read_bytes() for file in backups] == [b"original\r\n"] * 2
             assert not any(file.is_symlink() for file in backups)
         return
     # Nothing was written: neither the two files nor a backup.
     assert all(Path(f"{file}.bak").is_symlink() for file in files)
-    assert next(file for file in files if file.name != name).read_bytes() == b"original\n"
+    assert next(file for file in files if file.name != name).read_bytes() == b"original\r\n"
     if case.startswith(("edit", "line ends", "protected")):
         assert (project / name).read_bytes() in (b"my edit", b"original\r\n", b"original\n")
     else:
@@ -136,7 +144,7 @@ async def test_update_writes_only_over_what_the_model_saw(
         assert f"my[dev]/{expected}" in "".join(message.split())
 
 
-def test_a_failed_write_keeps_the_old_file_and_leaves_nothing(tmp_path: Path) -> None:
+def test_a_failed_write_keeps_the_old_file_and_leaves_nothing(tmp_path, monkeypatch) -> None:
     file = tmp_path / "server.py"
     file.write_text("old")
     (tmp_path / "folder").mkdir()
@@ -145,20 +153,40 @@ def test_a_failed_write_keeps_the_old_file_and_leaves_nothing(tmp_path: Path) ->
     with patch("os.replace", side_effect=OSError(28, "No space left on device")):
         with pytest.raises(ValueError, match="Cannot write .*server.py: No space left"):
             replace_file(file, "new")
-    file.chmod(0o440)
-    if os.geteuid() != 0:
-        with pytest.raises(ValueError, match="write-protected"):
-            replace_file(file, "new")
+    _protect(monkeypatch, file)
+    with pytest.raises(ValueError, match="write-protected"):
+        replace_file(file, "new")
     assert file.read_text() == "old"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["folder", "server.py"]
 
 
-async def test_the_model_sees_plain_line_ends_and_the_backup_the_exact_bytes(tmp_path) -> None:
-    (tmp_path / "server.py").write_bytes(b"a = 1\r\nb = 2\r\n")
-    client = AsyncMock()
-    client.generate.return_value = '{"server_code": "new", "test_code": "new"}'
-    current = read_project(tmp_path)
-    await update_server(tmp_path, "change", client, current)
-    assert current == (b"a = 1\r\nb = 2\r\n", None)
-    sent = json.loads(client.generate.call_args.kwargs["user_message"])
-    assert sent["server_code"] == "a = 1\nb = 2\n"
+@pytest.mark.parametrize("flag", [True, False])
+def test_a_link_that_appears_just_before_opening_is_not_read(tmp_path, monkeypatch, flag) -> None:
+    (tmp_path / "outside").write_text("made-up text")
+    (tmp_path / "server.py").symlink_to(tmp_path / "outside")
+    answers = iter([False])  # the first look finds no link yet
+    real = os.path.islink
+    monkeypatch.setattr(os.path, "islink", lambda path: next(answers, None) or real(path))
+    if not flag:
+        monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)  # as on Windows
+    with pytest.raises(ValueError, match="server.py is a link"):
+        read_project(tmp_path)
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o664])
+def test_the_new_file_is_never_more_open_than_the_old_one(tmp_path, monkeypatch, mode) -> None:
+    (tmp_path / "server.py").write_text("old")
+    (tmp_path / "server.py").chmod(mode)
+    created, real = [], os.open
+
+    def record(path, flags, *args, **kwargs) -> int:
+        descriptor = real(path, flags, *args, **kwargs)
+        if flags & os.O_CREAT:
+            created.append(os.fstat(descriptor).st_mode & 0o777)
+        return descriptor
+
+    monkeypatch.setattr(os, "open", record)
+    replace_file(tmp_path / "server.py", "new")
+    replace_file(tmp_path / "server.py.bak", "old", like=tmp_path / "server.py")
+    assert len(created) == 2 and all(first & ~mode == 0 for first in created)
+    assert {path.stat().st_mode & 0o777 for path in tmp_path.iterdir()} == {mode}

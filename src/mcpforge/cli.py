@@ -470,9 +470,9 @@ async def _run_update(
         progress.remove_task(task)
 
     # Back up what the model saw, not what is there by now
-    replace_file(output_dir / "server.py.bak", current[0])
-    if current[1] is not None:
-        replace_file(output_dir / "test_server.py.bak", current[1])
+    for name, content in zip(("server.py", "test_server.py"), current, strict=True):
+        if content is not None:
+            replace_file(output_dir / f"{name}.bak", content, like=output_dir / name)
     console.print("[dim]Backed up existing files (.bak)[/dim]")
 
     replace_file(output_dir / "server.py", server_code)

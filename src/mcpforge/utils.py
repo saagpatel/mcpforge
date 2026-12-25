@@ -33,9 +33,10 @@ def strip_code_fences(text: str) -> str:
     return text.strip()
 
 
-def replace_file(path: Path, content: str | bytes) -> None:
+def replace_file(path: Path, content: str | bytes, like: Path | None = None) -> None:
     """Put a new file at `path`. A link there is replaced, whenever it appeared, not followed.
 
+    It keeps the permissions of the old file, or gets those of `like` if there is none.
     Raises ValueError if that fails or if the file is write-protected. The old one stays then.
     """
     if isinstance(content, str):
@@ -45,13 +46,17 @@ def replace_file(path: Path, content: str | bytes) -> None:
         old = os.lstat(path).st_mode if os.path.lexists(path) else 0
         if stat.S_ISREG(old) and not os.access(path, os.W_OK):
             raise PermissionError(errno.EACCES, "it is write-protected")
+        if like is not None and not stat.S_ISREG(old):
+            old = os.lstat(like).st_mode
+        mode = old & 0o777 if stat.S_ISREG(old) else None
         # O_EXCL: created here and written through its descriptor, so no link can redirect it.
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-        descriptor = os.open(new, flags, 0o666)
+        # Never more open than it will be, not even for the moment before fchmod.
+        descriptor = os.open(new, flags, 0o666 if mode is None else mode)
         try:
             with open(descriptor, "wb") as file:
-                if stat.S_ISREG(old) and hasattr(os, "fchmod"):
-                    os.fchmod(descriptor, old & 0o777)
+                if mode is not None and hasattr(os, "fchmod"):
+                    os.fchmod(descriptor, mode)
                 file.write(content)
             os.replace(new, path)
         except BaseException:
