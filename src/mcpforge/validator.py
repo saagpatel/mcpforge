@@ -157,7 +157,8 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
 # What the pytest command does, but only with the pytest of the project's environment. `uv run
 # pytest` takes one from PATH if there is none, and `python -m pytest` a pytest.py in the project.
 # So only the environment is searched for it. After that the path is the command's own again:
-# everything but the empty entry, which `python -c` adds for the current folder.
+# everything but the empty entry, which `python -c` adds for the current folder. What to call is
+# looked up as for the command, because pytest 9.2 renamed it.
 _PYTEST = (
     "python",
     "-c",
@@ -166,9 +167,11 @@ import os, sys
 path = [folder for folder in sys.path if folder]
 own = tuple(os.path.join(prefix, "") for prefix in (sys.prefix, sys.base_prefix))
 sys.path = [folder for folder in path if folder.startswith(own) and folder != os.getcwd()]
-from pytest import console_main
+import importlib.metadata, pytest
+commands = importlib.metadata.distribution("pytest").entry_points
+start = next(command for command in commands if command.name == "pytest").load()
 sys.path = path
-sys.exit(console_main())
+sys.exit(start())
 """,
 )
 

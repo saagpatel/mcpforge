@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import sysconfig
 import venv
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -746,3 +747,23 @@ def test_python_settings_count_as_with_the_pytest_command(
             [*start, *options], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60
         )
         assert result.returncode == expected, (start, result.stdout + result.stderr)
+
+
+async def test_pytest_is_started_through_its_registered_command(tmp_path, monkeypatch) -> None:
+    """pytest 9.2 warns about pytest.console_main(), which its command no longer calls."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nversion = "1"\nrequires-python = ">=3.12"\n'
+    )
+    venv.create(tmp_path / ".venv")
+    packages = Path(sysconfig.get_path("purelib", "venv", {"base": str(tmp_path / ".venv")}))
+    (packages / "pytest.py").write_text(
+        "def console_main(): return 1\ndef _renamed(): print('1 passed in 0.01s')\n"
+    )
+    (packages / "pytest-99.dist-info").mkdir()
+    (packages / "pytest-99.dist-info" / "METADATA").write_text("Name: pytest\nVersion: 99\n")
+    (packages / "pytest-99.dist-info" / "entry_points.txt").write_text(
+        "[console_scripts]\npy.test = pytest:console_main\npytest = pytest:_renamed\n"
+    )
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / ".venv"))
+
+    assert (await run_tests(tmp_path))[:3] == (True, 1, 0)
