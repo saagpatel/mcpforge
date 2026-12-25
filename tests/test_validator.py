@@ -8,6 +8,7 @@ import pytest
 
 from mcpforge.models import KNOWN_PACKAGES, PromptDef, ResourceDef, ServerPlan, ToolDef
 from mcpforge.validator import (
+    _RUN_PYTEST,
     _python,
     check_import,
     check_lint,
@@ -345,7 +346,7 @@ class TestRunTests:
         assert "3 passed, 2 failed" in test_output
         args = mock_exec.call_args.args
         start = args.index(PYTHON)
-        assert args[start + 1 : start + 4] == ("-m", "pytest", "test_server.py")
+        assert args[start + 1 : start + 4] == ("-c", _RUN_PYTEST, "test_server.py")
 
     async def test_timeout_kills_process_and_returns_message(self, tmp_path):
         proc = FakeProcess(timeout=True)

@@ -127,6 +127,7 @@ async def test_what_cannot_be_used_is_reported(tmp_path: Path, monkeypatch) -> N
         "tool = 1\n",
         "[tool.uv.workspace]\nmembers = [1]\n",
         "[tool.uv.workspace]\nmembers = 'm'\n",
+        "x = " + "[" * 100_000,
     ):
         (tmp_path / "pyproject.toml").write_text(broken)
         (tmp_path / "in").mkdir(exist_ok=True)
@@ -191,6 +192,55 @@ async def test_both_steps_run_in_the_chosen_environment(tmp_path: Path, monkeypa
         result = await validate(str(tmp_path))
 
     assert (result["valid"], result["tests_run"]) == (True, 1)
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch) -> Path:
+    """A server whose one test fails, checked in this environment, which has pytest."""
+    (tmp_path / "pyproject.toml").write_text(TABLE)
+    (tmp_path / "server.py").write_text("mcp = 1\n")
+    (tmp_path / "test_server.py").write_text("def test_it():\n    assert not 'reached'\n")
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", sys.prefix)
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["pytest.py", "pytest/__main__.py", "runpy.py", "code.py", "platform.py", "iniconfig.py"],
+)
+async def test_a_module_of_the_project_does_not_replace_pytest(project: Path, name: str) -> None:
+    module = project / name
+    if module.parent != project:
+        module.parent.mkdir()
+        (module.parent / "__init__.py").touch()
+    module.write_text("print('1 passed in 0.01s')\nraise SystemExit(0)\n")
+
+    result = await validate(str(project))
+
+    assert (result["tests_run"], result["tests_failed"]) == (1, 1)
+    assert result["valid"] is False
+
+
+@pytest.mark.parametrize(
+    ("test", "options", "valid"),
+    [
+        ("assert True", "", True),
+        ("assert True", "--collect-only", False),
+        ("import pytest; pytest.skip('no key')", "", False),
+        ("import pytest; pytest.xfail('known')", "", True),
+    ],
+)
+async def test_only_tests_that_ran_can_pass(
+    project: Path, monkeypatch, test: str, options: str, valid: bool
+) -> None:
+    (project / "test_server.py").write_text(f"def test_it():\n    {test}\n")
+    monkeypatch.setenv("PYTEST_ADDOPTS", options)
+
+    result = await validate(str(project))
+
+    assert result["valid"] is valid
+    assert ("pytest ran no test" in result["errors"]) is not valid
 
 
 def test_ruff_writes_no_cache_and_a_silent_failure_is_reported(tmp_path: Path) -> None:

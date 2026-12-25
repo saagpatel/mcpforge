@@ -93,7 +93,7 @@ def _workspace(folder: Path) -> dict[str, list[str]] | None:
         lists = [] if workspace is None else [workspace.get(k, []) for k in ("members", "exclude")]
         if not all(isinstance(x, list) and all(isinstance(e, str) for e in x) for x in lists):
             raise ValueError("workspace members and exclude have to be lists of strings")
-    except (OSError, ValueError, AttributeError) as exc:
+    except (OSError, ValueError, AttributeError, RecursionError) as exc:
         raise ValueError(f"Cannot read {path}: {exc}") from exc
     return workspace
 
@@ -237,9 +237,11 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
         return False, "Import check timed out after 30 seconds"
 
 
-_NO_PYTEST = (
-    "pytest is not installed in {}. Add it to the project's development dependencies and "
-    "run `uv sync` in its folder."
+# `python -m pytest` looks in the project folder first, where a pytest.py or code.py would load
+# in place of the real one. pytest adds the folder itself, once it has started.
+_RUN_PYTEST = (
+    "import sys; sys.path[:] = [p for p in sys.path if p]; import runpy; "
+    "runpy.run_module('pytest', run_name='__main__', alter_sys=True)"
 )
 
 
@@ -253,7 +255,7 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
         (passed, tests_run, tests_failed, output)
     """
     python = str(_python(environment))
-    base_cmd = [python, "-m", "pytest", "test_server.py", "-v", "--tb=short"]
+    base_cmd = [python, "-c", _RUN_PYTEST, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -268,7 +270,10 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
         if proc.returncode and not output.strip():
             output = f"pytest exited with status {proc.returncode}"
         if proc.returncode and output.strip().endswith("No module named pytest"):
-            output = _NO_PYTEST.format(environment)
+            output = (
+                f"pytest is not installed in {environment}. Add it to the project's "
+                "development dependencies and run `uv sync` in its folder."
+            )
         plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
         summaries = re.findall(r"^(?:=+ )?(\d+ [^\n]+?) in [\d.]+s\b", plain_output, re.MULTILINE)
         summary = summaries[-1] if summaries else ""
@@ -277,7 +282,10 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
         tests_passed_count = int(passed_match.group(1)) if passed_match else 0
         tests_failed_count = int(failed_match.group(1)) if failed_match else 0
         tests_run = tests_passed_count + tests_failed_count
-        return proc.returncode == 0, tests_run, tests_failed_count, output
+        passed = proc.returncode == 0
+        if passed and not re.search(r"\d+ (x?passed|xfailed)\b", summary):
+            passed, output = False, f"{output.rstrip()}\npytest ran no test"
+        return passed, tests_run, tests_failed_count, output
     except TimeoutError:
         proc.kill()
         await proc.wait()
@@ -431,8 +439,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
-    if test_output == _NO_PYTEST.format(environment):
-        errors.append(test_output)
+    if not tests_passed and not tests_run:
+        errors.append(test_output.strip().splitlines()[-1])
 
     return ValidationResult(
         syntax_ok=True,

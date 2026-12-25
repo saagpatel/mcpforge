@@ -9,6 +9,7 @@ from typing import Any
 import click
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -126,11 +127,11 @@ def _display_results(
 ) -> None:
     """Display final validation results as a Rich panel."""
     if isinstance(result, ValidationNotRunResult):
-        details = "\n".join(result.errors)
+        details = escape("\n".join(result.errors))
         console.print(
             Panel(
                 f"Status: [red]INVALID[/red]; validation not run\n"
-                f"Output: {output_path}\n"
+                f"Output: {escape(str(output_path))}\n"
                 f"Tests: not run\n\n{details}",
                 title="mcpforge result",
             )
@@ -140,7 +141,7 @@ def _display_results(
         console.print(
             Panel(
                 f"Status: [green]GENERATED[/green]; validation not run\n"
-                f"Output: {output_path}\n"
+                f"Output: {escape(str(output_path))}\n"
                 "TypeScript type check: not run\n"
                 "Generated tests: not run",
                 title="mcpforge result",
@@ -156,7 +157,7 @@ def _display_results(
     )
     lines = [
         f"Status: {status}",
-        f"Output: {output_path}",
+        f"Output: {escape(str(output_path))}",
         f"Syntax: {'✓' if result.syntax_ok else '✗'}",
         f"Lint: {'✓' if not result.lint_errors else f'✗ ({len(result.lint_errors)} errors)'}",
         f"Import: {'✓' if result.import_ok else '✗'}",
@@ -168,7 +169,7 @@ def _display_results(
         lines.append("")
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
-            lines.append(f"  {err}")
+            lines.append(f"  {escape(err)}")
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -535,7 +536,8 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
                 }
             )
         else:
-            console.print(f"[red]Error:[/red] No server.py or src/server.ts found in {output_dir}")
+            missing = f"No server.py or src/server.ts found in {output_dir}"
+            console.print(f"[red]Error:[/red] {escape(missing)}")
         raise SystemExit(1)
 
     if json_output:
@@ -568,7 +570,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         progress.remove_task(task)
 
     if isinstance(result, ValidationNotRunResult):
-        console.print(f"[red]Validation not run:[/red] {result.errors[0]}")
+        console.print(f"[red]Validation not run:[/red] {escape(result.errors[0])}")
         raise SystemExit(1)
 
     table = Table(title="Validation Results")
@@ -592,7 +594,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if result.errors:
         for err in result.errors:
-            console.print(f"  [yellow]{err}[/yellow]")
+            console.print(f"  [yellow]{escape(err)}[/yellow]")
 
     if not _validation_passed(result):
         raise SystemExit(1)
