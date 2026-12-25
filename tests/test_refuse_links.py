@@ -20,6 +20,7 @@ def _put(kind: str, path: Path, outside: Path) -> None:
     PLACES[kind](path, outside)
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
 def test_a_pipe_is_refused_without_opening_it(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "test_server.py")
     with patch("builtins.open", side_effect=OSError), patch("os.open", side_effect=OSError):
@@ -111,7 +112,8 @@ async def test_update_stops_at_a_link(
             message = (await asyncio.to_thread(CliRunner().invoke, cli, args)).output
 
     # The terminal breaks lines anywhere in a long path, so compare without any space.
-    assert f"my[dev]/{name}isalink" in "".join(message.split())
+    path = "".join(str(Path("my [dev]") / name).split())
+    assert f"{path}isalink" in "".join(message.split())
     assert bool(client.mock_calls) == during_the_call
     assert "made-up text" not in str(client.mock_calls)
     assert outside.read_text() == "made-up text"

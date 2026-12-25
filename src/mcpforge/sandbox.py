@@ -72,12 +72,12 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
 
 
 # ruff's module looks for its program below the user's home folder too, if it is nowhere else.
-# HOME can point into a project, so there that search gets the usual folder instead.
+# HOME and APPDATA can point into a project, so that search gets the usual folder instead.
 _RUN_RUFF = """\
 import runpy, sys, sysconfig
 sys.path.insert(0, sys.argv.pop(1))
-if sys.platform != "win32":
-    sysconfig.get_preferred_scheme = lambda key: "posix_prefix"
+usual = "nt" if sys.platform == "win32" else "posix_prefix"
+sysconfig.get_preferred_scheme = lambda key: usual
 runpy.run_module("ruff", run_name="__main__", alter_sys=True)
 """
 
@@ -85,6 +85,11 @@ RUFF_MISSING = (
     "ruff was not found beside mcpforge. Install mcpforge in an environment of its own, "
     "with `uv tool install`, pipx or in a venv."
 )
+
+
+def ruff_is_missing(message: str) -> bool:
+    """Whether Python found no ruff module, or the module found no program."""
+    return "No module named ruff" in message or "Could not find the ruff binary" in message
 
 
 def ruff_command(*args: str) -> list[str]:
