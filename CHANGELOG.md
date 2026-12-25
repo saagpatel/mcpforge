@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 - The MCP server's `validate` also returns the `errors` when validation ran. When the
   tests fail before any of them has a result, their output is one of the errors.
+- Messages with square brackets are printed as they are. They could end `validate` with
+  an error of its own.
 
 ## [0.4.0] - 2026-12-24
 

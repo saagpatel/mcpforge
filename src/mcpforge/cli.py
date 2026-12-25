@@ -125,7 +125,7 @@ def _display_results(
 ) -> None:
     """Display final validation results as a Rich panel."""
     if isinstance(result, ValidationNotRunResult):
-        details = "\n".join(result.errors)
+        details = escape("\n".join(result.errors))
         console.print(
             Panel(
                 f"Status: [red]INVALID[/red]; validation not run\n"
@@ -167,7 +167,7 @@ def _display_results(
         lines.append("")
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
-            lines.append(f"  {err}")
+            lines.append(f"  {escape(err)}")
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -542,7 +542,8 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
                 }
             )
         else:
-            console.print(f"[red]Error:[/red] No server.py or src/server.ts found in {output_dir}")
+            missing = f"No server.py or src/server.ts found in {output_dir}"
+            console.print(f"[red]Error:[/red] {escape(missing)}")
         raise SystemExit(1)
 
     if json_output:
@@ -575,7 +576,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         progress.remove_task(task)
 
     if isinstance(result, ValidationNotRunResult):
-        console.print(f"[red]Validation not run:[/red] {result.errors[0]}")
+        console.print(f"[red]Validation not run:[/red] {escape(result.errors[0])}")
         raise SystemExit(1)
 
     table = Table(title="Validation Results")
@@ -597,7 +598,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if result.errors:
         for err in result.errors:
-            console.print(f"  [yellow]{err}[/yellow]")
+            console.print(f"  [yellow]{escape(err)}[/yellow]")
 
     if not _validation_passed(result):
         raise SystemExit(1)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -146,12 +147,32 @@ def test_no_python_setting_runs_code_before_ruff(tmp_path: Path, monkeypatch) ->
         assert check_lint(server)[0].startswith("F401: ")
     assert not (tmp_path / "ran").exists()
     assert not any(name.startswith("PYTHON") for name in sandbox.ruff_env())
+    assert sandbox.ruff_command()[1] == "-I"
+
+
+def test_a_ruff_in_the_users_packages_is_found_last(tmp_path: Path, monkeypatch) -> None:
+    """As after `pip install --user -e`, where mcpforge itself is in another folder."""
+    server = tmp_path / "server.py"
+    server.write_text("import os\n")
+    packages = Path(pytest.__file__).parent.parent
+    monkeypatch.setattr(sys, "executable", getattr(sys, "_base_executable", sys.executable))
+    monkeypatch.setattr(sandbox, "__file__", str(tmp_path / "src" / "mcpforge" / "sandbox.py"))
+    monkeypatch.setattr(site, "ENABLE_USER_SITE", True)
+    monkeypatch.setattr(site, "USER_SITE", str(packages))
+    assert check_lint(server)[0].startswith("F401: ")
+
+    monkeypatch.chdir(packages.parent)
+    monkeypatch.setattr(site, "USER_SITE", packages.name)
+    assert check_lint(server)[0].startswith("ruff unavailable")
 
 
 def test_a_link_keeps_its_name_for_the_projects_rules(tmp_path: Path) -> None:
     (tmp_path / "ruff.toml").write_text('lint.per-file-ignores = { "server.py" = ["F401"] }\n')
     (tmp_path / "real.py").write_text("import os\n")
-    (tmp_path / "server.py").symlink_to("real.py")
+    try:
+        (tmp_path / "server.py").symlink_to("real.py")
+    except OSError:
+        pytest.skip("creating links is not allowed here")
     assert check_lint(tmp_path / "real.py")[0].startswith("F401: ")
     assert check_lint(tmp_path / "server.py") == []
 
