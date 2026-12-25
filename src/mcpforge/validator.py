@@ -154,6 +154,18 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
         return False, "Import check timed out after 30 seconds"
 
 
+# `uv run pytest` takes a pytest from PATH if the project's environment has none. This runs only
+# the command that is installed beside the environment's Python.
+_OWN_PYTEST = """\
+import os, subprocess, sys
+name = "pytest.exe" if os.name == "nt" else "pytest"
+own = os.path.join(os.path.dirname(sys.executable), name)
+if not os.path.isfile(own):
+    sys.exit("pytest is not installed in the project's environment")
+sys.exit(subprocess.call([own, *sys.argv[1:]]))
+"""
+
+
 async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     """Run pytest on the generated test_server.py.
 
@@ -163,7 +175,8 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    base_cmd = [*UV_RUN, "pytest", "test_server.py", "-v", "--tb=short"]
+    own_pytest = ["python", "-I", "-c", _OWN_PYTEST]
+    base_cmd = [*UV_RUN, *own_pytest, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
