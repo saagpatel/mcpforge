@@ -6,8 +6,9 @@ run generated code without sandboxing. Controlled by environment:
 """
 
 import os
+import site
 import sys
-from pathlib import Path
+from pathlib import Path, PurePath
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
@@ -66,6 +67,45 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
 
     profile = _build_seatbelt_profile(output_dir)
     return ["sandbox-exec", "-p", profile, *cmd]
+
+
+_RUN_RUFF = (
+    "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); sys.path.append(sys.argv.pop(1)); "
+    "runpy.run_module('ruff', run_name='__main__', alter_sys=True)"
+)
+
+
+def ruff_command(*args: str) -> list[str]:
+    """Start the ruff installed with mcpforge; use it with ruff_env().
+
+    -I: neither the current folder, nor the user's packages, nor a PYTHON* variable can run
+    code first. The folder mcpforge was imported from is passed on its own, so that a ruff
+    installed next to it is found. The user's packages come last, for `pip install --user -e`,
+    without running their .pth files; not if their path is relative to the current folder.
+    Which ruff program the module picks is its own choice."""
+    own_folder = str(Path(__file__).resolve().parent.parent)
+    users = _users_packages() or own_folder
+    return [sys.executable, "-I", "-c", _RUN_RUFF, own_folder, users, *args]
+
+
+def _users_packages(kind: type[PurePath] = PurePath) -> str:
+    """The user's own packages, if there are any and their path is a full one."""
+    # os.path.isabs is not enough: on Windows with Python 3.12 it takes a path without a drive.
+    users = site.getusersitepackages() if site.ENABLE_USER_SITE else ""
+    return users if kind(users).is_absolute() else ""
+
+
+# What ruff needs to find the user's own configuration, and to start. Everything else stays
+# out: Python reads _PYTHON_SYSCONFIGDATA_PATH even with -I and could load code from the
+# current folder, and RUFF_OUTPUT_FILE would make ruff overwrite a file.
+_RUFF_VARIABLES = frozenset(
+    "PATH HOME XDG_CONFIG_HOME XDG_CACHE_HOME TMPDIR LANG NO_COLOR SYSTEMROOT USERPROFILE "
+    "APPDATA LOCALAPPDATA TEMP TMP PATHEXT".split()
+)
+
+
+def ruff_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k in _RUFF_VARIABLES or k.startswith("LC_")}
 
 
 def is_sandbox_enabled() -> bool:
