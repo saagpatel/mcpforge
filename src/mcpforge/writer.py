@@ -11,6 +11,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from mcpforge.failure import effective_contracts, plan_declares_contracts
 from mcpforge.models import ServerPlan
+from mcpforge.project_files import confined_path, name_key, write_project_files
 
 _JINJA_SYNTAX_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}")
 
@@ -78,16 +79,7 @@ def _validate_rel_path(rel_path: str, output_dir: Path) -> Path:
             raise ValueError(f"Unsafe path rejected (directory traversal): {rel_path!r}")
         if part.startswith(".") and part not in (".", ""):
             raise ValueError(f"Unsafe path rejected (hidden file/directory): {rel_path!r}")
-    return _confined_path(rel_path, output_dir)
-
-
-def _confined_path(rel_path: str, output_dir: Path) -> Path:
-    """Resolve a destination, links included, and require it to stay in output_dir."""
-    resolved_output = output_dir.resolve()
-    dest = (resolved_output / rel_path).resolve()
-    if not dest.is_relative_to(resolved_output):
-        raise ValueError(f"Unsafe path rejected (escapes output directory): {rel_path!r}")
-    return dest
+    return confined_path(rel_path, output_dir)
 
 
 def _load_template(name: str) -> str:
@@ -107,22 +99,6 @@ def _failure_artifacts(plan: ServerPlan) -> dict[str, str]:
         + "\n",
         "failure_runtime.py": runtime_path.read_text(encoding="utf-8"),
     }
-
-
-def _write_outputs(outputs: dict[str, str], output_dir: Path) -> Path:
-    """Write rendered files after checking every destination.
-
-    A forced run meets existing files, which may be links. Checking all of them
-    first means a link that leaves output_dir stops the run before any change.
-    """
-    destinations = {
-        _confined_path(rel_path, output_dir): text for rel_path, text in outputs.items()
-    }
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for dest, text in destinations.items():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text, encoding="utf-8")
-    return output_dir
 
 
 def write_server(
@@ -164,7 +140,7 @@ def write_server(
         template_src = _load_template(tmpl_name)
         outputs[out_name] = env.from_string(template_src).render(**context)
 
-    return _write_outputs(outputs, output_dir)
+    return write_project_files(outputs, output_dir)
 
 
 def write_server_multi(
@@ -185,13 +161,12 @@ def write_server_multi(
             f"{output_dir} already exists and is not empty. Use force=True to overwrite."
         )
 
-    # Validate generated paths to prevent traversal. Normalized names also let the
-    # files below replace a generated one that was spelled differently.
-    outputs = {
+    # Validate generated paths to prevent traversal
+    generated = {
         str(_validate_rel_path(rel_path, output_dir).relative_to(output_dir)): content
         for rel_path, content in files.items()
     }
-    outputs["test_server.py"] = test_code
+    outputs = {"test_server.py": test_code}
     if plan_declares_contracts(plan):
         outputs.update(_failure_artifacts(plan))
 
@@ -209,7 +184,10 @@ def write_server_multi(
         template_src = _load_template(tmpl_name)
         outputs[out_name] = env.from_string(template_src).render(**context)
 
-    return _write_outputs(outputs, output_dir)
+    # These files replace a generated one, also if its name is spelled differently.
+    own = {name_key(name) for name in outputs}
+    generated = {name: text for name, text in generated.items() if name_key(name) not in own}
+    return write_project_files(generated | outputs, output_dir)
 
 
 def write_server_ts(
@@ -250,4 +228,4 @@ def write_server_ts(
         template_src = _load_template(tmpl_name)
         outputs[out_name] = env.from_string(template_src).render(**context)
 
-    return _write_outputs(outputs, output_dir)
+    return write_project_files(outputs, output_dir)

@@ -10,6 +10,7 @@ from typing import Literal
 
 from mcpforge.failure import effective_contracts
 from mcpforge.models import ServerPlan
+from mcpforge.project_files import write_project_files
 
 ServerType = Literal["python-single", "python-multi", "typescript"]
 
@@ -276,10 +277,4 @@ def generate_server(plan: ServerPlan, output_dir: str | Path, server_type: Serve
     out = Path(output_dir)
     if out.exists() and any(out.iterdir()):
         raise FileExistsError(f"{out} already exists and is not empty")
-    for name, content in files.items():
-        target = out / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Exclusive creation: never replace a file that appeared after the check.
-        with target.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
-    return out
+    return write_project_files(files, out)

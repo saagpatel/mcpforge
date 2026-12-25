@@ -13,9 +13,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
+- Files are no longer written through a link that leaves the project folder, by
+  `generate`, `init`, `demo` and `contracts` or by `update`, in the CLI and the MCP
+  server. If any file to be written is such a link, the command stops before it changes
+  anything, and `update` stops before it reads or sends the project's code.
+
+### Changed
+
+- Files are written under a temporary name and then renamed. Existing files keep their
+  mode, a failed write leaves the old files, and a hard-linked copy elsewhere keeps its
+  old content.
+- Two files that would end up in one place, through a link or because their names differ
+  only in case, are refused before anything is written.
 
 ### Fixed
 
+- Failure contracts: two tools with the same name, such as the OpenAPI operations
+  `listItems` and `list_items`, no longer share one retry permission. A write could be
+  marked retryable before. `generate` now refuses the plan before it generates code.
+- `init --force` and `contracts pagination-example --force` report a refused path as an
+  error message, not a traceback.
 - `failure_runtime.py` reports an operation's malformed JSON as `malformed`, which is
   never retryable, and its own `TimeoutError` as `timeout`. Both were `upstream_error`.
 - A stream whose items are always ready now stops at its deadline and can be cancelled.
@@ -26,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Malformed data could turn into a retryable `upstream_error` that way.
 - The TypeScript runtime used by the contract fixtures has the same fixes where it was
   affected.
+- The contract fixture generator (`mcpforge.failure.codegen.generate_server`) refuses a
+  folder that isn't empty, writes nothing when a plan can't be rendered, and works from
+  async code. `run_fixture` puts each server in a new subfolder of `generated_dir`.
 
 ## [0.4.0] - 2026-12-24
 

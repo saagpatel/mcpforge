@@ -20,6 +20,7 @@ from mcpforge.contracts import FailureContract
 from mcpforge.demo import WEATHER_DEMO_DESCRIPTION, load_demo_client
 from mcpforge.discovery import find_servers
 from mcpforge.doctor import run_doctor
+from mcpforge.failure import check_tool_names
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
@@ -34,6 +35,7 @@ from mcpforge.profiles import (
     TRANSPORTS,
     apply_generation_profiles,
 )
+from mcpforge.project_files import check_project_files, write_project_files
 from mcpforge.prompts import load_prompt
 from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.replay_client import ReplayClient
@@ -242,6 +244,11 @@ async def _run_generate(
     # Interactive refinement loop
     if interactive:
         while True:
+            if language == "python":
+                try:
+                    check_tool_names(plan)
+                except ValueError as exc:
+                    console.print(f"[yellow]Rename before generating:[/yellow] {exc}")
             feedback = click.prompt("Changes (Enter to proceed)", default="", show_default=False)
             if not feedback.strip():
                 break
@@ -256,6 +263,9 @@ async def _run_generate(
             if keep_transport or plan.transport not in TRANSPORTS:
                 plan.transport = transport
             _display_plan(plan)
+
+    if language == "python":
+        check_tool_names(plan)
 
     if dry_run:
         return
@@ -350,7 +360,7 @@ async def _run_generate(
                     task = progress.add_task("Attempting self-heal...", total=None)
                     fixed = await attempt_fix(main_code, result.errors, client)
                     if fixed:
-                        (output_path / "server.py").write_text(fixed, encoding="utf-8")
+                        write_project_files({"server.py": fixed}, output_path)
                         progress.update(task, description="Re-validating after self-heal...")
                         result = await validate_server(
                             output_path, skip_execution=no_execute, strict=strict
@@ -434,7 +444,7 @@ async def _run_generate(
                 task = progress.add_task("Attempting self-heal...", total=None)
                 fixed = await attempt_fix(server_code, result.errors, client)
                 if fixed:
-                    (output_path / "server.py").write_text(fixed, encoding="utf-8")
+                    write_project_files({"server.py": fixed}, output_path)
                     progress.update(task, description="Re-validating after self-heal...")
                     result = await validate_server(
                         output_path, skip_execution=no_execute, strict=strict
@@ -456,6 +466,9 @@ async def _run_update(
 ) -> None:
     """Async orchestration for the update command."""
     output_dir = Path(path)
+    sources = ("server.py", "test_server.py")
+    # Before the files are read and sent to a paid model call.
+    check_project_files([*sources, *(f"{name}.bak" for name in sources)], output_dir)
     client = _create_cli_client(provider, model)
 
     console.print(Panel(request, title="Update request"))
@@ -469,18 +482,15 @@ async def _run_update(
         progress.remove_task(task)
 
     # Backup existing files before overwriting
-    server_py = output_dir / "server.py"
-    test_py = output_dir / "test_server.py"
-    if server_py.exists():
-        bak = server_py.read_text(encoding="utf-8")
-        (output_dir / "server.py.bak").write_text(bak, encoding="utf-8")
-    if test_py.exists():
-        bak = test_py.read_text(encoding="utf-8")
-        (output_dir / "test_server.py.bak").write_text(bak, encoding="utf-8")
+    backups = {
+        f"{name}.bak": (output_dir / name).read_bytes()
+        for name in sources
+        if (output_dir / name).exists()
+    }
+    write_project_files(backups, output_dir)
     console.print("[dim]Backed up existing files (.bak)[/dim]")
 
-    (output_dir / "server.py").write_text(server_code, encoding="utf-8")
-    (output_dir / "test_server.py").write_text(test_code, encoding="utf-8")
+    write_project_files({"server.py": server_code, "test_server.py": test_code}, output_dir)
     console.print(f"[dim]Updated {output_dir / 'server.py'}[/dim]")
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
@@ -502,7 +512,7 @@ async def _run_update(
             task = progress.add_task("Attempting self-heal...", total=None)
             fixed = await attempt_fix(server_code, result.errors, client)
             if fixed:
-                (output_dir / "server.py").write_text(fixed, encoding="utf-8")
+                write_project_files({"server.py": fixed}, output_dir)
                 progress.update(task, description="Re-validating after self-heal...")
                 result = await validate_server(output_dir)
             progress.remove_task(task)
@@ -618,7 +628,10 @@ def pagination_example_command(pattern: str, output_dir: Path, force: bool) -> N
 
     if output_dir.exists() and any(output_dir.iterdir()) and not force:
         raise click.ClickException(f"output directory is not empty: {output_dir}; use --force")
-    generate_example(pattern, output_dir)
+    try:
+        generate_example(pattern, output_dir)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"wrote {pattern} pagination example to {output_dir}")
 
 
@@ -647,7 +660,10 @@ def pagination_docs_command(output_dir: Path, check_only: bool) -> None:
             raise click.ClickException(f"pagination docs differ: {', '.join(mismatches)}")
         click.echo(f"pagination docs match ({len(expected)} files)")
         return
-    write_docs(out)
+    try:
+        write_docs(out)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"wrote pagination docs to {out}")
 
 
@@ -673,8 +689,10 @@ def failure_docs_command(target: Path, check_only: bool) -> None:
             raise click.ClickException("failure docs differ; run mcpforge contracts failure-docs")
         click.echo("failure docs match")
         return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(expected, encoding="utf-8")
+    try:
+        write_project_files({target.name: expected}, target.parent)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"wrote failure docs to {target}")
 
 
@@ -1281,7 +1299,7 @@ def init(
 
     try:
         write_server(plan, server_code, test_code, output_path, force=force)
-    except FileExistsError as exc:
+    except (FileExistsError, ValueError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 

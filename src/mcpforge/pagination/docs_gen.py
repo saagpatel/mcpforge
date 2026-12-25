@@ -11,6 +11,7 @@ from mcpforge.pagination.datasets import load_datasets
 from mcpforge.pagination.harness import MutatingUpstream
 from mcpforge.pagination.patterns import DEFINITIONS
 from mcpforge.pagination.traverse import TraversalResult, traverse
+from mcpforge.project_files import write_project_files
 
 DOCS_DIR = Path("docs/pagination")
 CONTRACT = FailureContract(retryable=True, partial_result_allowed=True)
@@ -124,10 +125,6 @@ def render_docs() -> dict[str, str]:
 def write_docs(output_dir: str | Path = DOCS_DIR) -> list[Path]:
     """Write all generated documents and return their paths."""
     out = Path(output_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    written = []
-    for name, content in render_docs().items():
-        path = out / name
-        path.write_text(content, encoding="utf-8", newline="\n")
-        written.append(path)
-    return written
+    docs = render_docs()
+    write_project_files(docs, out)
+    return [out / name for name in docs]

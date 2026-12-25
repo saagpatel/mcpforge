@@ -7,6 +7,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from mcpforge.failure.fixtures import load_upstreams, run_python_fixture
+from mcpforge.project_files import write_project_files
 
 EXAMPLE_NAMES = (
     "failed_tool_result",
@@ -120,6 +121,5 @@ def regenerate_failure_docs(path: str | Path | None = None) -> Path:
     """Refresh marked blocks in the committed failure-semantics document."""
     target = Path(path) if path is not None else Path("docs/FAILURE-SEMANTICS.md")
     current = target.read_text(encoding="utf-8") if target.exists() else failure_docs_template()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(replace_marked_examples(current), encoding="utf-8")
+    write_project_files({target.name: replace_marked_examples(current)}, target.parent)
     return target

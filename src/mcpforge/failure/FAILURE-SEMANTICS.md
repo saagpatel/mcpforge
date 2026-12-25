@@ -33,6 +33,12 @@ there shows in `status`, not in `isError`. The
 lower-level `TOOL_HANDLERS` continue to return normalized envelopes for fixture
 comparison and custom MCP wiring.
 
+Tool names must be unique in a plan with failure contracts. Two tools that share a
+name, for example the OpenAPI operations `listItems` and `list_items`, would share one
+contract, and with it a retry permission. `mcpforge generate` refuses such a plan
+before it generates code, also in a dry run. With `--interactive` you can rename one
+first.
+
 An operation's own errors keep their kind when the runtime can recognize it:
 
 | The operation raises | `kind` |

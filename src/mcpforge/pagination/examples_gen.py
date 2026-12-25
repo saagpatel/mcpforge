@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mcpforge.pagination.datasets import load_datasets
 from mcpforge.pagination.patterns import DEFINITIONS
+from mcpforge.project_files import write_project_files
 
 COMMITTED_EXAMPLE_PATTERNS = ("cursor", "offset", "page_token")
 
@@ -278,13 +279,7 @@ makes no claim about the other MCP list methods or a live upstream.
 
 def generate_example(pattern: str, output_dir: str | Path) -> Path:
     """Emit a project without deleting unrelated existing output files."""
-    rendered = render_example(pattern)
-    output = Path(output_dir)
-    for name, content in rendered.items():
-        target = output / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8", newline="\n")
-    return output
+    return write_project_files(render_example(pattern), Path(output_dir))
 
 
 def generate_examples(output_dir: str | Path) -> list[Path]:

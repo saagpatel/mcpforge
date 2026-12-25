@@ -10,6 +10,7 @@ from mcpforge.forge_receipt import ForgeReceiptV0, build_forge_receipt
 from mcpforge.generator import generate_server
 from mcpforge.models import ServerPlan, ToolDef, ToolParam
 from mcpforge.planner import extract_plan
+from mcpforge.project_files import write_project_files
 from mcpforge.replay_client import ReplayClient
 from mcpforge.test_generator import generate_tests
 from mcpforge.validator import check_plan_conformance, validate_server
@@ -71,7 +72,7 @@ async def generate_safeforge_echo_fixture(
     test_code = await generate_tests(plan, server_code, client)
     write_server(plan, server_code, test_code, output_dir)
     lock_bytes = files("mcpforge").joinpath("safeforge_assets", "uv.lock").read_bytes()
-    (output_dir / "uv.lock").write_bytes(lock_bytes)
+    write_project_files({"uv.lock": lock_bytes}, output_dir)
 
     warnings = check_plan_conformance(server_code, plan)
     if warnings:

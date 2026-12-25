@@ -8,6 +8,7 @@ from mcpforge import __version__
 from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient
 from mcpforge.discovery import find_servers
 from mcpforge.doctor import run_doctor
+from mcpforge.failure import check_tool_names
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
@@ -21,6 +22,7 @@ from mcpforge.profiles import (
     TRANSPORTS,
     apply_generation_profiles,
 )
+from mcpforge.project_files import check_project_files, write_project_files
 from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
@@ -165,6 +167,8 @@ async def generate(
             middleware_profiles=middleware_tuple,
         )
 
+        check_tool_names(server_plan)
+
     if dry_run:
         return {"plan": server_plan.model_dump(), "dry_run": True}
 
@@ -246,9 +250,9 @@ async def update(
     """
     client = _get_client(model, provider)
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
+    check_project_files(("server.py", "test_server.py"), out_dir)
     server_code, test_code = await update_server(out_dir, request, client)
-    (out_dir / "server.py").write_text(server_code, encoding="utf-8")
-    (out_dir / "test_server.py").write_text(test_code, encoding="utf-8")
+    write_project_files({"server.py": server_code, "test_server.py": test_code}, out_dir)
     sync_err = await uv_sync(out_dir)
     result = (
         ValidationNotRunResult(errors=[sync_err]) if sync_err else await validate_server(out_dir)
