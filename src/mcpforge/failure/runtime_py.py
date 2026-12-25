@@ -162,7 +162,9 @@ async def _run_operation(operation, contract, timeout_s, response_schema):
             # Close inside the scope, but without its deadline: a generator can yield inside
             # a scope or task group of its own, and that has to end before this one.
             scope.deadline = math.inf
+            await _absorb_extra_cancel()
             closing = await _close(iterator)
+            await _absorb_extra_cancel()
             # The first failure decides.
             kind = kind or closing
     if kind is None:
@@ -170,6 +172,23 @@ async def _run_operation(operation, contract, timeout_s, response_schema):
     outcome = resolve_failure(contract, kind, bool(items), _DETAILS[kind])
     outcome["items"] = items if outcome["failure"]["partial_result"] else []
     return outcome
+
+
+async def _absorb_extra_cancel():
+    """Take the second cancel that Python 3.13 and later adds for a failed task group.
+
+    A task group that fails while a scope cancels the task cancels it once more, without
+    anyio's marker. Inside a cancelled scope that one is ours to take; the scope still
+    gets its own.
+    """
+    try:
+        await checkpoint_if_cancelled()
+    except asyncio.CancelledError:
+        try:
+            with CancelScope(shield=True):
+                await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            pass
 
 
 async def _close(iterator):

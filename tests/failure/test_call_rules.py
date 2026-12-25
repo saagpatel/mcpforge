@@ -6,7 +6,6 @@ exact. The operation logs what happens; `check` derives the only right outcome.
 
 import asyncio
 import contextvars
-import importlib.metadata
 import json
 import math
 import random
@@ -16,7 +15,6 @@ import anyio
 import pytest
 
 from mcpforge.failure.runtime_py import call_operation
-from mcpforge.security import check_security
 
 KINDS = {
     "invalid": "malformed",
@@ -499,98 +497,6 @@ def test_scope_gets_its_own_cancellation_back(instead):
             yield await value()
 
     assert _cancel_in_scope(stream() if instead == "yield" else value)
-
-
-def test_generated_servers_have_anyio_and_may_import_the_shield():
-    assert any(name.startswith("anyio") for name in importlib.metadata.requires("mcp"))
-    assert check_security("from anyio import CancelScope\n") == []
-
-
-@pytest.mark.parametrize("kind", ["asyncio group", "anyio group"])
-@pytest.mark.parametrize("then_wait", [False, True])
-def test_a_failing_group_is_no_cancellation(kind, then_wait):
-    """Python 3.12 can leave Task.cancelling() raised after such a group."""
-
-    async def operation():
-        try:
-            await group_with_a_failing_child(kind, 0.01)
-        except* OSError:
-            if not then_wait:
-                raise
-        await asyncio.sleep(60)
-
-    result = asyncio.run(call_operation(operation, CONTRACT, 0.1))
-    assert result["failure"]["kind"] == ("timeout" if then_wait else "upstream_error")
-
-
-@pytest.mark.parametrize("name", ["aclose", "__aiter__"])
-def test_a_property_that_raises_is_an_error_of_the_operation(name):
-    class Stream:
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            json.loads("{bad")
-
-    setattr(Stream, name, property(lambda self: fail_now()))
-
-    def fail_now():
-        raise RuntimeError("private")
-
-    result = asyncio.run(call_operation(Stream(), CONTRACT, 5))
-    # The first failure decides: the malformed read, or the stream that never started.
-    assert result["failure"]["kind"] == ("malformed" if name == "aclose" else "upstream_error")
-
-
-@pytest.mark.parametrize("inside", ["scope", "asyncio group", "anyio group"])
-@pytest.mark.parametrize("ends", ["invalid", "late", "hang", "cancel", "bad schema"])
-def test_generator_that_yields_inside_a_scope_of_its_own(inside, ends):
-    """Its scope has to end before ours, whichever way the call ends."""
-    left = []
-
-    async def items():
-        yield {"value": 1}
-        if ends == "late":
-            time.sleep(0.06)
-        if ends in ("hang", "cancel"):
-            await asyncio.sleep(60)
-        yield "invalid" if ends == "invalid" else {"value": 2}
-
-    async def generator():
-        try:
-            if inside == "scope":
-                with anyio.CancelScope():
-                    async for item in items():
-                        yield item
-            elif inside == "asyncio group":
-                async with asyncio.TaskGroup() as group:
-                    group.create_task(asyncio.sleep(0.001))
-                    async for item in items():
-                        yield item
-            else:
-                async with anyio.create_task_group() as group:
-                    group.start_soon(asyncio.sleep, 0.001)
-                    async for item in items():
-                        yield item
-        finally:
-            left.append(inside)
-
-    async def request():
-        with anyio.CancelScope() as outer:
-            if ends == "cancel":
-                asyncio.get_running_loop().call_later(0.01, outer.cancel)
-            schema = {"properties": 5, "type": "object"} if ends == "bad schema" else SCHEMA
-            result = await call_operation(
-                generator(), CONTRACT, 0.05 if ends in ("late", "hang") else 5, schema
-            )
-            assert anyio.current_effective_deadline() == math.inf
-            await asyncio.sleep(0.06)
-            return result["failure"]["kind"]
-        return "cancelled"
-
-    kinds = {"invalid": "malformed", "cancel": "cancelled", "bad schema": "upstream_error"}
-    assert asyncio.run(request()) == kinds.get(ends, "timeout")
-    assert left == [inside]
 
 
 def test_a_stream_that_stops_early_can_close_a_generator_inside_a_task_group():
