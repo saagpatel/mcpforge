@@ -1,13 +1,15 @@
 """Read-only inspection helpers for generated mcpforge servers.
 
-Python tool inspection flags each name or string literal equal to tool or add_tool,
-except enumerated decorator attributes and AST attribute targets being stored or deleted.
-Lookups built without either token, such as "to" + "ol", are outside its scope.
+Python tool inspection lists every decorator called `tool`. It flags a name it cannot read,
+and each other name or string literal equal to tool or add_tool, except attributes that are
+assigned or deleted. It also flags calls with a `tools` argument. Lookups that spell none of
+these, such as "to" + "ol", are outside its scope.
 """
 
 import ast
 import re
 import tokenize
+import unicodedata
 from collections.abc import Iterator
 from io import StringIO
 from pathlib import Path
@@ -28,61 +30,71 @@ def _match_names(pattern: str, text: str) -> list[str]:
 
 
 _NAME_ARGUMENTS = ("name", "name_or_fn")
+# What ast.parse raises for source it cannot read. The last two mean too much nesting.
+_UNREADABLE = (SyntaxError, ValueError, RecursionError, MemoryError)
 
 
-def _registered_name(decorator: ast.expr, function: str) -> tuple[str, bool]:
-    """The tool name this decorator registers, and whether that is certain.
+def _name_argument(decorator: ast.expr) -> tuple[str | None, bool]:
+    """The tool name given to this decorator, and whether that is certain.
 
-    FastMCP uses the function's name when no name, None or an empty string is given."""
+    None means that FastMCP takes the function's name, as it does when the name is left
+    out, None or an empty string."""
     if not isinstance(decorator, ast.Call):
-        return function, True
+        return None, True
     given: list[ast.expr] = decorator.args[:1]
     given += [kw.value for kw in decorator.keywords if kw.arg in _NAME_ARGUMENTS]
     for unpacked in (kw.value for kw in decorator.keywords if kw.arg is None):
         if not isinstance(unpacked, ast.Dict):
-            return function, False  # **options may hold a name
+            return None, False  # **options may hold a name
         for key, value in zip(unpacked.keys, unpacked.values, strict=True):
             if not isinstance(key, ast.Constant):
-                return function, False  # a computed key, or another mapping inside
+                return None, False  # a computed key, or another mapping inside
             if key.value in _NAME_ARGUMENTS:
                 given.append(value)
     if not given:
-        return function, True
+        return None, True
     name = given[0]
     if len(given) > 1 or not isinstance(name, ast.Constant):
-        return function, False
+        return None, False
     if name.value is None or name.value == "":
-        return function, True
-    return (name.value, True) if isinstance(name.value, str) else (function, False)
+        return None, True
+    return (name.value, True) if isinstance(name.value, str) else (None, False)
+
+
+def _uncertain_name(line: int, function: str) -> str:
+    return (
+        f"Line {line}: the registered name of {function!r} cannot be read from the source, "
+        "so it may differ from the function name"
+    )
 
 
 def _decorated_tools(
     tree: ast.Module,
 ) -> tuple[set[str], set[tuple[int, int]], list[str]]:
     names: set[str] = set()
-    dynamic: list[str] = []
-    exempt_attributes = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del))
-    ]
+    issues: list[str] = []
+    exempt_attributes = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            exempt_attributes.append(node)
+        elif isinstance(node, ast.Call) and any(kw.arg == "tools" for kw in node.keywords):
+            issues.append(f"Line {node.lineno}: a 'tools' argument could register tools")
     statements = tree.body.copy()
     while statements:
         node = statements.pop()
         if isinstance(node, ast.ClassDef):
             statements.extend(node.body)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for decorator in node.decorator_list:
+            for position, decorator in enumerate(node.decorator_list, start=1):
                 target = decorator.func if isinstance(decorator, ast.Call) else decorator
                 if isinstance(target, ast.Attribute) and target.attr == "tool":
-                    name, certain = _registered_name(decorator, node.name)
-                    names.add(name)
+                    name, certain = _name_argument(decorator)
+                    names.add(name or node.name)
                     exempt_attributes.append(target)
-                    if not certain:
-                        dynamic.append(
-                            f"Line {decorator.lineno}: the registered name of {node.name!r} cannot "
-                            "be read from the source, so it may differ from the function name"
-                        )
+                    # A decorator below this one runs first and can hand over another function.
+                    replaced = name is None and position < len(node.decorator_list)
+                    if replaced or not certain:
+                        issues.append(_uncertain_name(decorator.lineno, node.name))
 
     return (
         names,
@@ -91,11 +103,11 @@ def _decorated_tools(
             for attr in exempt_attributes
             if attr.end_lineno is not None and attr.end_col_offset is not None
         },
-        sorted(dynamic),
+        sorted(issues),
     )
 
 
-def _fallback_tools(code: str) -> tuple[set[str], set[tuple[int, int]]]:
+def _fallback_tools(code: str) -> tuple[set[str], set[tuple[int, int]], list[str]]:
     # The legacy pattern recognizes standalone @mcp.tool declarations.
     pattern = (
         r"^@mcp\.tool[ \t]*(\((?:.*\n(?=[ \t)\n]))*.*\))?[ \t]*(?:#.*)?\s*\n"
@@ -103,21 +115,23 @@ def _fallback_tools(code: str) -> tuple[set[str], set[tuple[int, int]]]:
     )
     names: set[str] = set()
     exempt: set[tuple[int, int]] = set()
+    issues: list[str] = []
     line, previous = 1, 0
     for match in re.finditer(pattern, code, re.MULTILINE):
-        arguments, name = match.groups()
-        if arguments:
-            try:
-                decorator = ast.parse(f"tool{arguments}", mode="eval").body
-            except (SyntaxError, ValueError):
-                pass  # The function name is still recognizable.
-            else:
-                name, _ = _registered_name(decorator, name)
-        names.add(name)
+        arguments, function = match.groups()
         line += code.count("\n", previous, match.start())
         previous = match.start()
         exempt.add((line, len("@mcp.tool")))
-    return names, exempt
+        name, certain = None, not arguments
+        if arguments:
+            try:
+                name, certain = _name_argument(ast.parse(f"tool{arguments}", mode="eval").body)
+            except _UNREADABLE:
+                pass  # The function name is still recognizable.
+        names.add(name or function)
+        if not certain:
+            issues.append(_uncertain_name(line, function))
+    return names, exempt, issues
 
 
 def _token_issues(code: str, exempt: set[tuple[int, int]]) -> Iterator[str]:
@@ -128,6 +142,8 @@ def _token_issues(code: str, exempt: set[tuple[int, int]]) -> Iterator[str]:
             except (ValueError, SyntaxError):
                 continue
         elif token.type == tokenize.NAME:
+            value = unicodedata.normalize("NFKC", token.string)  # as Python reads it
+        elif token.type == tokenize.FSTRING_MIDDLE:
             value = token.string
         else:
             continue
@@ -144,15 +160,16 @@ def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
     file_issue = None
     try:
         tree = ast.parse(code)
-    except SyntaxError as exc:
-        location = f" on line {exc.lineno}" if exc.lineno else ""
-        file_issue = f"Syntax error{location}: {exc.msg}"
-        names, exempt = _fallback_tools(code)
-        dynamic: list[str] = []
+    except _UNREADABLE as exc:
+        if isinstance(exc, SyntaxError):
+            location = f" on line {exc.lineno}" if exc.lineno else ""
+            file_issue = f"Syntax error{location}: {exc.msg}"
+        else:
+            file_issue = f"Python source is nested too deeply to parse: {exc}"
+        names, exempt, reasons = _fallback_tools(code)
     else:
-        names, exempt, dynamic = _decorated_tools(tree)
+        names, exempt, reasons = _decorated_tools(tree)
 
-    reasons: list[str] = list(dynamic)
     try:
         reasons.extend(_token_issues(code, exempt))
     except (tokenize.TokenError, SyntaxError) as exc:

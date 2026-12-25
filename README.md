@@ -226,16 +226,21 @@ is blocked, with remote history and tested contents verified before delivery.
 
 ### Inspecting Python tools
 
-`mcpforge inspect` lists the tool decorators on module and class functions. When a
-registered name cannot be read from the source, as with `name=SOME_VARIABLE` or
-`**options`, it lists the function's name and adds an `uncertain` entry with the
-file and line. So does every other place that could register a tool: a name spelled
-`tool` or `add_tool`, or a string with exactly that value. Such an entry can turn
-out to be an ordinary variable. A lookup that spells neither, such as
-`getattr(mcp, "to" + "ol")`, is not found.
+`mcpforge inspect` reads the source; it does not run it. It lists every decorator called
+`tool` on module and class functions, whatever object it belongs to, with the name given
+there. A prefix added later, for example by mounting a server under a namespace, is not
+applied.
 
-If the file does not parse, inspection reports the syntax error and still lists
-plain `@mcp.tool` functions.
+An `uncertain` entry with the file and line marks what the source cannot settle:
+
+- a name that cannot be read, as with `name=SOME_VARIABLE`, `**options`, or a second
+  decorator between `@mcp.tool` and the function;
+- any other use of the names `tool` or `add_tool`, or a string with exactly that value;
+- a call with a `tools=` argument.
+
+An entry can turn out to be an ordinary variable or call. A lookup that spells none of
+these, such as `getattr(mcp, "to" + "ol")`, is not found. If the file does not parse,
+inspection says so and still lists plain `@mcp.tool` functions.
 
 ## Tech Stack
 

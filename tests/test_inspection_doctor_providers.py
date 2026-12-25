@@ -293,6 +293,56 @@ def test_inspect_registered_tool_name(tmp_path, arguments, expected, certain):
     assert any("registered name of 'internal' cannot be read" in r for r in reasons) is not certain
 
 
+def _inspect_source(tmp_path, source):
+    (tmp_path / "server.py").write_text(source, encoding="utf-8")
+    result = inspect_server(tmp_path)
+    return result["tools"]["names"], [issue["reason"] for issue in result.get("uncertain", [])]
+
+
+def test_inspect_is_unsure_when_a_lower_decorator_may_rename_the_tool(tmp_path):
+    body = "\ndef ping(): pass\n"
+    names, reasons = _inspect_source(tmp_path, f"@mcp.tool\n@deco{body}")
+    assert names == ["ping"]
+    assert any("registered name of 'ping' cannot be read" in reason for reason in reasons)
+    # A name given in the decorator holds, and a decorator above comes too late.
+    for certain in ('@mcp.tool("ping")\n@deco', "@deco\n@mcp.tool"):
+        assert _inspect_source(tmp_path, certain + body) == (["ping"], [])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'mcp = FastMCP("x", tools=[ping])\n',
+        "getattr(mcp, f'tool')(ping)\n",
+        "mcp.\uff54ool(ping)\n",
+        "mcp.add_tool(ping)\n",
+    ],
+)
+def test_inspect_flags_other_ways_to_register(tmp_path, source):
+    names, reasons = _inspect_source(tmp_path, f"def ping(): pass\n{source}")
+    assert names == []
+    assert len(reasons) == 1 and reasons[0].startswith("Line 2:")
+
+
+@pytest.mark.parametrize("error", [RecursionError("too deep"), MemoryError("stack")])
+def test_inspect_survives_source_too_nested_to_parse(tmp_path, monkeypatch, error):
+    # How deep is too deep depends on the Python version, so raise what the parser raises.
+    def parse(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr("mcpforge.inspection.ast.parse", parse)
+    names, reasons = _inspect_source(tmp_path, "@mcp.tool\ndef ping(): pass\n")
+    assert names == ["ping"]
+    assert reasons == [f"Python source is nested too deeply to parse: {error}"]
+
+
+def test_inspect_keeps_an_unreadable_name_unsure_after_a_syntax_error(tmp_path):
+    names, reasons = _inspect_source(tmp_path, "@mcp.tool(name=NAME)\ndef ping(): pass\nif (\n")
+    assert names == ["ping"]
+    assert "syntax" in reasons[0].lower()
+    assert any(reason.startswith("Line 1: the registered name of 'ping'") for reason in reasons)
+
+
 def test_inspect_tools_in_module_and_class_bodies(tmp_path):
     (tmp_path / "server.py").write_text(
         """
