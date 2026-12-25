@@ -63,15 +63,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The command line prints names, paths and messages as they are. Square brackets in them
+  could end it with an error of its own, and control characters reached the terminal.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
   set. The import check and the tests ignore the two as well.
 - `validate` says so when a test run fails without a failed test, and shows the end of the
-  output. A Vitest that fails without a message no longer counts as a success. The MCP server's
-  `validate` returns `errors` and `test_output` when validation ran.
-- The command line prints names, paths and messages as they are. Square brackets in them
-  could end it with an error of its own, and control characters reached the terminal.
+  output. A Vitest that fails without a message no longer counts as a success. The MCP
+  server's `validate` returns `errors` and `test_output` when validation ran.
 
 ## [0.4.0] - 2026-12-24
 
