@@ -58,7 +58,7 @@ mcp = FastMCP(
     "mcpforge",
     version=__version__,
     instructions=(
-        "Generate, update, and validate FastMCP 3.x MCP servers. "
+        "Generate, update, and validate FastMCP 4 MCP servers. "
         "Use generate() to create a new server from a description, "
         "update() to modify an existing server, validate() to check it, "
         "or plan() to preview the tool plan without generating code."
@@ -132,7 +132,7 @@ async def generate(
     auth_profile: str = "none",
     middleware_profiles: list[str] | None = None,
 ) -> dict:
-    """Generate a complete FastMCP 3.x server from a plain-English description.
+    """Generate a complete FastMCP 4 server from a plain-English description.
 
     A dry run returns only plan (dict) and dry_run (true).
     Generation returns path, plan, valid, structurally_valid, tests_ok, and tests_run.

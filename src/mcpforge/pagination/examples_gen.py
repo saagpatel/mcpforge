@@ -60,9 +60,7 @@ class RecordServer(FastMCP):
                 native = state["cursor"]
             except InvalidCursorError as exc:
                 raise invalid_params(exc) from exc
-        result = await super()._on_list_resources(
-            ctx, types.PaginatedRequestParams(cursor=native)
-        )
+        result = await super()._on_list_resources(ctx, types.PaginatedRequestParams(cursor=native))
         if result.next_cursor is not None:
             result.next_cursor = RESOURCE_CODEC.encode(
                 {"method": "resources/list", "pattern": PATTERN, "cursor": result.next_cursor}

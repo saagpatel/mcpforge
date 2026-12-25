@@ -1,4 +1,4 @@
-"""mcpforge — Generate FastMCP 3.x MCP servers from plain-English descriptions."""
+"""mcpforge — Generate FastMCP 4 MCP servers from plain-English descriptions."""
 
 from mcpforge.api_client import DEFAULT_MODEL
 from mcpforge.models import (
