@@ -1,0 +1,15 @@
+import os
+
+from fastmcp import FastMCP
+
+
+def server_api_key() -> str | None:
+    """Return the key HTTP deployments must enforce for inbound requests.
+
+    Set MCPFORGE_SERVER_API_KEY and check it in your reverse proxy or a FastMCP
+    auth provider; the in-process tests do not need it.
+    """
+    return os.environ.get("MCPFORGE_SERVER_API_KEY")
+
+
+mcp = FastMCP("Todo Manager")

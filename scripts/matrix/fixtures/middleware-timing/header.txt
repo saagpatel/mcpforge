@@ -1,0 +1,9 @@
+from fastmcp import FastMCP
+from fastmcp.server.middleware.timing import TimingMiddleware
+
+mcp = FastMCP(
+    "Todo Manager",
+    middleware=[
+        TimingMiddleware(),
+    ],
+)

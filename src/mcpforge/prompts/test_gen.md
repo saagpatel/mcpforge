@@ -67,6 +67,10 @@ The code runs on FastMCP 4 (MCP SDK 2). Never write these; a static check reject
    query params, path values, JSON bodies, and retry/error paths are passed to the patched helper.
 10. **Ruff-clean tests**: Do not include unused imports, unused variables, or unsorted import
    blocks. If a mocked object is only used as a context manager, omit `as name`.
+11. **Rate-limit profile**: If `middleware_profiles` contains `rate-limit`, the server throttles
+    fast test runs. Before importing the server, set `os.environ.setdefault("RATE_LIMIT_RPS", "1000")`
+    and `os.environ.setdefault("RATE_LIMIT_BURST", "1000")` at the top of the test file
+    (mark the late imports `# noqa: E402`).
 
 ## Structure Template
 

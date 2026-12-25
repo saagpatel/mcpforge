@@ -1,0 +1,17 @@
+import os
+
+from fastmcp import FastMCP
+from fastmcp.server.auth import JWTVerifier
+
+
+def build_auth() -> JWTVerifier | None:
+    """Verify bearer tokens when the JWT settings are present in the environment."""
+    jwks_uri = os.environ.get("JWT_JWKS_URI")
+    issuer = os.environ.get("JWT_ISSUER")
+    audience = os.environ.get("JWT_AUDIENCE")
+    if not (jwks_uri and issuer and audience):
+        return None
+    return JWTVerifier(jwks_uri=jwks_uri, issuer=issuer, audience=audience)
+
+
+mcp = FastMCP("Todo Manager", auth=build_auth())

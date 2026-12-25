@@ -1,0 +1,14 @@
+import os
+
+from fastmcp import FastMCP
+from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
+
+mcp = FastMCP(
+    "Todo Manager",
+    middleware=[
+        RateLimitingMiddleware(
+            max_requests_per_second=float(os.environ.get("RATE_LIMIT_RPS", "10")),
+            burst_capacity=int(os.environ.get("RATE_LIMIT_BURST", "20")),
+        ),
+    ],
+)

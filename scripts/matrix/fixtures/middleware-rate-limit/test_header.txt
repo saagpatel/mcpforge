@@ -1,0 +1,11 @@
+import os
+
+import pytest
+
+# Rate limiting would throttle a fast test run, so lift the limits before the server loads.
+os.environ.setdefault("RATE_LIMIT_RPS", "1000")
+os.environ.setdefault("RATE_LIMIT_BURST", "1000")
+
+import server  # noqa: E402
+from fastmcp import Client  # noqa: E402
+from server import mcp  # noqa: E402
