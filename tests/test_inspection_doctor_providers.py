@@ -11,11 +11,18 @@ import pytest
 from click.testing import CliRunner
 
 from mcpforge.cli import cli
-from mcpforge.doctor import _command_version, _package_version, _workspace_writable, run_doctor
+from mcpforge.doctor import (
+    _bundled_ruff,
+    _command_version,
+    _package_version,
+    _workspace_writable,
+    run_doctor,
+)
 from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
 from mcpforge.profiles import apply_generation_profiles
 from mcpforge.providers import create_provider_client, provider_capabilities
+from mcpforge.sandbox import ruff_command
 from mcpforge.validator import check_lint
 from mcpforge.writer import write_server
 
@@ -89,7 +96,7 @@ def test_inspect_typescript_server_counts_tools(tmp_path: Path) -> None:
 
 def test_doctor_reports_provider_capabilities(tmp_path: Path) -> None:
     with patch("mcpforge.doctor._command_version") as command_version:
-        command_version.side_effect = lambda name, *args: {
+        command_version.side_effect = lambda name, *args, **_: {
             "name": name,
             "ok": name in {"uv", sys.executable},
             "path": f"/bin/{name}",
@@ -112,7 +119,7 @@ def test_doctor_needs_no_ruff_or_pytest_on_path(tmp_path: Path) -> None:
         return name if name in {"uv", sys.executable} else None
 
     def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        assert command[0] == "uv" or command[1:] == ["-P", "-m", "ruff", "--version"]
+        assert command[0] == "uv" or command == ruff_command("--version")
         return subprocess.CompletedProcess(command, 0, stdout="1.0", stderr="")
 
     with (
@@ -129,10 +136,12 @@ def test_doctor_needs_no_ruff_or_pytest_on_path(tmp_path: Path) -> None:
 def test_a_ruff_file_in_the_current_folder_never_runs(tmp_path: Path, monkeypatch) -> None:
     planted = "import pathlib\npathlib.Path('ran.txt').write_text('ran')\n"
     (tmp_path / "ruff.py").write_text(planted)
+    (tmp_path / "sitecustomize.py").write_text(planted)
+    monkeypatch.setenv("PYTHONPATH", ".")
     (tmp_path / "server.py").write_text("import os\n")
     monkeypatch.chdir(tmp_path)
 
-    ruff = next(c for c in run_doctor(tmp_path)["commands"] if c["name"] == "ruff")
+    ruff = _bundled_ruff()
     lint = check_lint(Path("server.py"))
 
     assert ruff["version"].startswith("ruff ")
@@ -195,6 +204,7 @@ def test_command_version_reports_nonzero_exit_with_detail() -> None:
 
     run.assert_called_once_with(
         ["demo", "--version"],
+        env=None,
         capture_output=True,
         text=True,
         timeout=10,

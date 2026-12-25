@@ -42,6 +42,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
+- Lint and `doctor` start `ruff` without your `PYTHONPATH`, which could load a `ruff.py`
+  from the current folder. Ruff no longer writes a cache.
+- Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
+  is started by its full path, and a step whose sandbox can't start is reported as failed.
+
+### Fixed
+
+- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
+  set. The import check and the tests ignore the two as well.
+- A `ruff` that fails without a message is reported instead of counting as a clean file.
+- A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
+- The MCP server's `validate` also returns the `errors` when validation ran.
 
 ## [0.4.0] - 2026-12-24
 

@@ -1,0 +1,144 @@
+"""How mcpforge starts its own tools: ruff, sandbox-exec and uv."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from mcpforge import sandbox
+from mcpforge.mcp_server import validate
+from mcpforge.validator import check_lint, uv_sync
+
+TABLE = '[project]\nname = "x"\nversion = "0"\nrequires-python = ">=3.12"\n'
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch) -> Path:
+    for name in list(os.environ):
+        if name.startswith(("UV_", "VIRTUAL_ENV", "CONDA_")) and name != "UV_CACHE_DIR":
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "pyproject.toml").write_text(TABLE)
+    (folder / "server.py").write_text("mcp = 1\nprint(1, file=open('ran', 'w'))\n")
+    return folder
+
+
+async def test_uv_works_on_the_project_that_was_named(project: Path, monkeypatch) -> None:
+    other = project.parent / "other"
+    other.mkdir()
+    (other / "pyproject.toml").write_text(TABLE)
+    for name in ("UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"):
+        monkeypatch.setenv(name, str(other))
+    (project / "server.py").write_text("import sys\n\nmcp = 1\nraise SystemExit(sys.prefix)\n")
+
+    assert await uv_sync(project) is None
+    with patch("mcpforge.validator.check_security", return_value=[]):
+        result = await validate(str(project))
+
+    assert [path.parent for path in project.parent.rglob("pyvenv.cfg")] == [project / ".venv"]
+    assert result["errors"][-1] == str(project / ".venv")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs a Mac")
+@pytest.mark.parametrize("launcher", ["/usr/bin/sandbox-exec", "/nonexistent/sandbox-exec"])
+async def test_only_the_systems_sandbox_exec_starts(
+    project: Path, monkeypatch, launcher: str
+) -> None:
+    assert await uv_sync(project) is None
+    planted = project / ".venv" / "bin" / "sandbox-exec"
+    planted.write_text(f"#!/bin/sh\ntouch '{project}/planted'\n")
+    planted.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(planted.parent), os.environ["PATH"]]))
+    monkeypatch.setattr(sandbox, "_SANDBOX_DISABLED", False)
+    system = launcher.startswith("/usr")
+    if not system:
+        monkeypatch.setattr(sandbox, "_SANDBOX_EXEC", launcher)
+
+    with patch("mcpforge.validator.check_security", return_value=[]):
+        result = await validate(str(project))
+
+    assert result["import_ok"] is (project / "ran").exists() is system
+    assert result["valid"] is False
+    assert any(f"Could not start {launcher}" in error for error in result["errors"]) is not system
+    assert not (project / "planted").exists()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    ["fix = true", "fix-only = true", "fix = true\nunsafe-fixes = true", 'extend = "other.toml"'],
+)
+def test_the_projects_ruff_settings_change_no_file(
+    tmp_path: Path, monkeypatch, settings: str
+) -> None:
+    (tmp_path / "ruff.toml").write_text(settings + "\n")
+    (tmp_path / "other.toml").write_text("fix = true\nfix-only = true\nunsafe-fixes = true\n")
+    server = tmp_path / "server.py"
+    server.write_bytes(b"import os\n\nx = 1\n")
+    monkeypatch.chdir(tmp_path)  # ruff takes these settings from the current folder
+
+    assert check_lint(server)[0].startswith("F401: ")
+    assert server.read_bytes() == b"import os\n\nx = 1\n"
+
+
+def test_a_folder_named_like_an_option_is_no_option(tmp_path: Path, monkeypatch) -> None:
+    folder = tmp_path / "--ignore=F401"
+    folder.mkdir()
+    (folder / "server.py").write_text("import os\n")
+    monkeypatch.chdir(tmp_path)
+    assert check_lint(Path("--ignore=F401/server.py"))[0].startswith("F401: ")
+
+
+def test_ruff_writes_no_cache_and_a_silent_failure_is_reported(tmp_path: Path) -> None:
+    (tmp_path / "ruff.toml").write_text('cache-dir = "cache"\n')
+    server = tmp_path / "server.py"
+    server.write_text("x = 1\n")
+    assert check_lint(server) == []
+    assert not (tmp_path / "cache").exists()
+
+    failed = subprocess.CompletedProcess(args=[], returncode=-9, stdout="", stderr="")
+    with patch("mcpforge.validator.subprocess.run", return_value=failed):
+        assert check_lint(server) == ["ruff exited with status -9"]
+
+
+def test_ruff_starts_from_a_folder_with_a_path_separator_in_its_name(
+    tmp_path: Path, monkeypatch
+) -> None:
+    target = tmp_path / f"a{os.pathsep}b"
+    (target / "ruff").mkdir(parents=True)
+    (target / "ruff" / "__main__.py").write_text("import sys; print('own', sys.argv[1:])\n")
+    (target / "ruff" / "__init__.py").touch()
+    # "b" on its own would be this folder, next to where mcpforge was started.
+    (tmp_path / "b" / "ruff").mkdir(parents=True)
+    (tmp_path / "b" / "ruff" / "__init__.py").touch()
+    (tmp_path / "b" / "ruff" / "__main__.py").write_text("print('planted')\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", "b")
+    with patch.object(sandbox, "__file__", str(target / "mcpforge" / "sandbox.py")):
+        command = sandbox.ruff_command("check", "x.py")
+
+    run = subprocess.run(
+        command, env=sandbox.ruff_env(), capture_output=True, text=True, timeout=60
+    )
+    assert run.stdout.splitlines() == ["own ['check', 'x.py']"], run.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs a Mac")
+def test_a_quote_in_a_folder_name_adds_no_sandbox_rule() -> None:
+    # Outside the temp folders, which every sandboxed command may write to.
+    with tempfile.TemporaryDirectory(prefix=".mcpforge-test-", dir=Path.home()) as name:
+        area = Path(name).resolve()
+        project = area / f'a")(subpath "{area}'
+        project.mkdir(parents=True)
+        for target, allowed in ((project / "in", True), (area / "out", False)):
+            with patch.object(sandbox, "_SANDBOX_DISABLED", False):
+                command = sandbox.sandboxed_command(["touch", str(target)], project)
+            subprocess.run(command, capture_output=True, timeout=30)
+            assert target.exists() is allowed

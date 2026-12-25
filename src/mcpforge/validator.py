@@ -10,13 +10,13 @@ import ast
 import asyncio
 import json
 import logging
+import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import UV_RUN, sandboxed_command
+from mcpforge.sandbox import UV_RUN, ruff_command, ruff_env, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -41,12 +41,16 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
 
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
+    # The project's settings choose the rules, but must not make ruff write anything.
+    options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
-        # -P: without it, a ruff.py in the current folder would run instead of ruff.
         result = subprocess.run(
-            [sys.executable, "-P", "-m", "ruff", "check", "--output-format=json", str(file_path)],
+            # An absolute path cannot be read as an option.
+            ruff_command("check", *options, str(file_path.resolve())),
+            env=ruff_env(),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
     except subprocess.TimeoutExpired:
@@ -60,9 +64,9 @@ def check_lint(file_path: Path) -> list[str]:
     try:
         violations = json.loads(result.stdout)
         return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
-    except (json.JSONDecodeError, KeyError):
+    except (ValueError, KeyError, TypeError):
         raw = (result.stdout or result.stderr).strip()
-        return [raw] if raw else []
+        return [raw or f"ruff exited with status {result.returncode}"]
 
 
 def check_packages(plan: ServerPlan) -> str | None:
@@ -78,6 +82,14 @@ def check_packages(plan: ServerPlan) -> str | None:
             f"Add them to KNOWN_PACKAGES in models.py after manual review."
         )
     return None
+
+
+# uv settings that would make uv work on another project than the one it is started in.
+_OTHER_PROJECT = {"UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"}
+
+
+def _uv_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in _OTHER_PROJECT}
 
 
 async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | None:
@@ -97,6 +109,7 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
             "uv",
             "sync",
             cwd=output_dir.resolve(),
+            env=_uv_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -118,6 +131,9 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
         return "Dependency installation timed out after 120 seconds"
 
 
+_NOT_STARTED = "Could not start"
+
+
 async def check_import(output_dir: Path) -> tuple[bool, str]:
     """Attempt to import the generated server module using uv run.
 
@@ -126,12 +142,16 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
     """
     base_cmd = [*UV_RUN, "python", "-c", "from server import mcp"]
     cmd = sandboxed_command(base_cmd, output_dir)
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=output_dir.resolve(),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=output_dir.resolve(),
+            env=_uv_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        return False, f"{_NOT_STARTED} {cmd[0]}: {exc}"
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
         if proc.returncode == 0:
@@ -154,12 +174,16 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     """
     base_cmd = [*UV_RUN, "pytest", "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=output_dir.resolve(),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=output_dir.resolve(),
+            env=_uv_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+    except OSError as exc:
+        return False, 0, 0, f"{_NOT_STARTED} {cmd[0]}: {exc}"
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
         output = stdout.decode(errors="replace")
@@ -321,6 +345,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir)
+    if test_output.startswith(_NOT_STARTED):
+        errors.append(test_output)
 
     return ValidationResult(
         syntax_ok=True,

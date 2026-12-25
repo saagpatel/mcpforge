@@ -41,12 +41,15 @@ from mcpforge.writer import (
 _chosen_env_file = os.environ.get("FASTMCP_ENV_FILE")
 os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
 
-from fastmcp import FastMCP  # noqa: E402
-from fastmcp.exceptions import ToolError  # noqa: E402
-
-# Programs started from here, such as a generated server's tests, keep reading their own.
-if _chosen_env_file is None:
-    del os.environ["FASTMCP_ENV_FILE"]
+try:
+    from fastmcp import FastMCP
+    from fastmcp.exceptions import ToolError
+finally:
+    # Programs started from here, such as a generated server's tests, keep reading their own.
+    if _chosen_env_file is None:
+        del os.environ["FASTMCP_ENV_FILE"]
+    else:
+        os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file
 
 mcp = FastMCP(
     "mcpforge",
@@ -293,9 +296,10 @@ async def validate(server_path: str) -> dict:
         "lint_errors": result.lint_errors,
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
+        "errors": result.errors,
     }
     if isinstance(result, ValidationNotRunResult):
-        response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+        response.update(validation_mode="not_run", tests_status="not_run")
     return response
 
 
