@@ -27,7 +27,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links
-from mcpforge.validator import uv_sync, validate_server
+from mcpforge.validator import NO_PYTEST, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     check_output_dir,
@@ -230,6 +230,8 @@ async def generate(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     if isinstance(result, TypeScriptWriteOnlyResult):
         response.update(
             generation_completed=True,
@@ -271,6 +273,8 @@ async def update(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     return response
 
 
@@ -305,6 +309,8 @@ async def validate(server_path: str) -> dict:
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     return response
 
 
