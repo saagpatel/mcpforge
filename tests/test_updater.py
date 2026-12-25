@@ -134,7 +134,7 @@ async def test_update_rejects_invalid_response_before_writing(tmp_path, monkeypa
     with (
         patch("mcpforge.mcp_server._get_client", return_value=client),
         patch.object(Path, "write_text") as write,
-        patch("mcpforge.mcp_server.uv_sync", return_value="skip execution"),
+        patch("mcpforge.mcp_server.sync_project", return_value="skip execution"),
     ):
         with pytest.raises(ValueError, match="provider response"):
             await update(str(tmp_path), "edit")

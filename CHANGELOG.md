@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Python validation chooses one environment and runs the import check and the tests with
+  its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
+  reported; a `pytest` from elsewhere could run before. The result names the
+  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps:
+  install the package instead. A file named in `UV_ENV_FILE` is no longer read: export
+  its variables. Without a `pyproject.toml`, `uv sync` does not run.
+
 ### Security
 
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
@@ -14,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The MCP server's `validate` tool finds the environment of a uv workspace member and one
+  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
+- `validate` answers at once for a folder without a server, and for one where `server.py`
+  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
   set. The import check and the tests ignore the two as well.
 - `validate` says so when a test run fails without a failed test, and shows the end of the

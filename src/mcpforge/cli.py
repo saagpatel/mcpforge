@@ -48,7 +48,13 @@ from mcpforge.terminal import Commands, Terminal, log_to_terminal
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links, strip_code_fences
-from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
+from mcpforge.validator import (
+    check_plan_conformance,
+    entry_point,
+    sync_project,
+    uv_sync,
+    validate_server,
+)
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -92,6 +98,7 @@ def _validation_result_dict(result: ValidationResult) -> dict[str, Any]:
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
         "errors": result.errors,
+        "environment": result.environment,
         "test_output": result.failed_output,
         **(
             {"validation_mode": result.validation_mode, "tests_status": "not_run"}
@@ -500,7 +507,7 @@ async def _run_update(
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-        sync_err = await uv_sync(output_dir)
+        sync_err = await sync_project(output_dir)
         if sync_err:
             result = ValidationNotRunResult(errors=[sync_err])
         else:
@@ -539,27 +546,21 @@ async def _run_update(
 async def _validate_command(path: str, json_output: bool = False) -> None:
     """Async logic for the validate command."""
     output_dir = Path(path)
-    server_py = output_dir / "server.py"
-    server_ts = output_dir / "src" / "server.ts"
-    if not server_py.exists() and not server_ts.exists():
+    try:
+        typescript = entry_point(output_dir).suffix == ".ts"
+    except ValueError as exc:
         if json_output:
-            _print_json(
-                {
-                    "path": str(output_dir.resolve()),
-                    "valid": False,
-                    "error": "No server.py or src/server.ts found",
-                }
-            )
+            error = {"path": str(output_dir.resolve()), "valid": False, "error": str(exc)}
+            _print_json(error)
         else:
-            missing = f"No server.py or src/server.ts found in {output_dir}"
-            console.print(f"[red]Error:[/red] {escape(missing)}")
+            console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     if json_output:
-        if server_ts.exists() and not server_py.exists():
+        if typescript:
             result = await validate_server_ts(output_dir)
         else:
-            sync_err = await uv_sync(output_dir)
+            sync_err = await sync_project(output_dir)
             result = (
                 ValidationNotRunResult(errors=[sync_err])
                 if sync_err
@@ -572,12 +573,12 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         return
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
-        if server_ts.exists() and not server_py.exists():
+        if typescript:
             task = progress.add_task("Validating TypeScript server...", total=None)
             result = await validate_server_ts(output_dir)
         else:
             task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-            sync_err = await uv_sync(output_dir)
+            sync_err = await sync_project(output_dir)
             if sync_err:
                 result = ValidationNotRunResult(errors=[sync_err])
             else:
@@ -604,6 +605,8 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         else f"{result.tests_run} run, {result.tests_failed} failed",
     )
     console.print(table)
+    if result.environment:
+        console.print(f"Environment: {result.environment}", markup=False, soft_wrap=True)
 
     if result.errors:
         for err in result.errors:
