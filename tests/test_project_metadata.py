@@ -99,7 +99,7 @@ async def test_readme_tool_inventory_matches_registration():
     assert set(rows) == {tool.name for tool in tools}
     for tool in tools:
         assert set(re.findall(r"`([a-z_]+)`", rows[tool.name][-1])) == set(
-            tool.inputSchema["properties"]
+            tool.input_schema["properties"]
         ), tool.name
     assert "uv sync" in rows["validate"][2] and "npm install" in rows["validate"][2]
     assert "Vitest" in rows["validate"][1] and "pytest" in rows["validate"][1]
