@@ -33,6 +33,24 @@ there shows in `status`, not in `isError`. The
 lower-level `TOOL_HANDLERS` continue to return normalized envelopes for fixture
 comparison and custom MCP wiring.
 
+Tool names must be unique in a plan with failure contracts. Generation stops before
+writing when two tools share a name, for example the OpenAPI operations `listItems`
+and `list_items`: they would share one contract, and with it a retry permission.
+
+An operation's own errors keep their kind when the runtime can recognize it:
+
+| The operation raises | `kind` |
+|---|---|
+| Python `json.JSONDecodeError` or `UnicodeDecodeError`; TypeScript error named `SyntaxError` (`JSON.parse`, `response.json()`) | `malformed` |
+| Python `TimeoutError`; TypeScript error named `TimeoutError` (`AbortSignal.timeout()`) | `timeout` |
+| Anything else, including a client library's own timeout class such as `httpx.TimeoutException` | `upstream_error` |
+
+Both runtimes check the deadline for every streamed item. A stream whose items are
+always ready times out like any other: an item that arrives at or after the deadline
+is dropped, and items accepted before it follow the partial-result rule. Such a stream
+also yields to the event loop about every 10 ms, so the caller can cancel it. Code
+that blocks inside one step cannot be interrupted.
+
 TypeScript operation calls wait for iterator shutdown before returning a timeout
 or propagating cancellation. `RuntimeOptions.cleanupTimeoutMs` bounds this wait
 (default: 1000 ms), including a factory that has not yet returned its iterable.
@@ -45,6 +63,13 @@ context. When a timeout or cancellation lands while a stream step is in flight,
 that step gets `CLEANUP_GRACE_S` (1 s, matching the TypeScript default) to settle
 before it is cancelled, so a generator already running its own finalizer is not
 interrupted. A step that is still running after the grace is cancelled.
+
+The wait for the cleanup that follows has the same limit, so a timed-out or cancelled
+call returns at most about two graces later. Cleanup that needs longer is not
+cancelled: it goes on in its own task and its late result or error is observed. A
+timeout then reports `cleanup_timed_out` in its detail, and a cancelled call still
+raises `CancelledError`. Closing the event loop ends cleanup that is still running.
+A call without a timeout has no limit on cleanup until it is cancelled.
 
 The examples below are generated from the packaged synthetic upstream fixtures
 and the Python runtime. Regenerate them with

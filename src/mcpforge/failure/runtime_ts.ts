@@ -139,6 +139,18 @@ function errorOutcome(contract: FailureContract, kind: FailureKind, partial: unk
   return { ...resolved, items: resolved.status === "incomplete" ? [...partial] : [] };
 }
 
+/** Keep decoding failures and the operation's own timeouts distinguishable. Names
+ * also match errors that were created in another realm. */
+function operationFailure(contract: FailureContract, error: unknown, items: unknown[]): Outcome {
+  const name = error !== null && typeof error === "object" && "name" in error ? error.name : undefined;
+  if (name === "SyntaxError") return errorOutcome(contract, "malformed", items, "upstream returned malformed data");
+  if (name === "TimeoutError") return errorOutcome(contract, "timeout", items, "upstream timed out");
+  return errorOutcome(contract, "upstream_error", items, "upstream failed");
+}
+
+/** A stream whose items are always ready never lets a timer or abort event run. */
+const yieldEveryMs = 10;
+
 /** Execute an upstream operation inside the failure contract.
  *
  * `operation` receives an AbortSignal and may return a single value or an
@@ -154,6 +166,7 @@ export async function callOperation(
 ): Promise<Outcome> {
   const controller = new AbortController();
   const items: unknown[] = [];
+  const deadline = performance.now() + Math.max(0, timeoutMs);
   const timeoutReason = Symbol("timeout");
   const cancelledReason = Symbol("cancelled");
   let cancel: (() => void) | undefined;
@@ -201,14 +214,25 @@ export async function callOperation(
       }
       if (controller.signal.aborted) throw abortReason();
       if (iterator) {
+        let yieldedAt = performance.now();
         while (true) {
           const next = await nextOrAbort(iterator);
           if (controller.signal.aborted) throw abortReason();
           if (next.done) break;
+          const now = performance.now();
+          if (now >= deadline) {
+            controller.abort("timeout");
+            throw timeoutReason;
+          }
           if (schemaError(next.value, responseSchema)) {
             return errorOutcome(contract, "malformed", items, "upstream returned malformed data");
           }
           items.push(next.value);
+          if (now - yieldedAt >= yieldEveryMs) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            if (controller.signal.aborted) throw abortReason();
+            yieldedAt = performance.now();
+          }
         }
       } else {
         if (schemaError(result, responseSchema)) {
@@ -262,7 +286,7 @@ export async function callOperation(
       throw new Error("cancelled");
     }
     if (error === timeoutReason) return errorOutcome(contract, "timeout", items, "upstream timed out" + cleanupDetail);
-    return errorOutcome(contract, "upstream_error", items, "upstream failed");
+    return operationFailure(contract, error, items);
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
     options.signal?.removeEventListener("abort", onAbort);

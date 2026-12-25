@@ -247,3 +247,60 @@ def test_call_operation_schema_checks_use_own_properties(schema):
     expect_malformed = "required" in schema
     assert result["status"] == ("failed" if expect_malformed else "complete")
     assert (result["failure"] or {}).get("kind") == ("malformed" if expect_malformed else None)
+
+
+@pytest.mark.parametrize(
+    ("statement", "kind", "retryable"),
+    [
+        ("JSON.parse('{bad')", "malformed", False),
+        ("await new Response('{bad').json()", "malformed", False),
+        ("await expired()", "timeout", True),
+        ("throw new Error('private')", "upstream_error", True),
+        ("throw null", "upstream_error", True),
+    ],
+)
+def test_operation_errors_keep_their_kind(statement, kind, retryable):
+    result = run_typescript(
+        "const expired = async () => { const signal = AbortSignal.timeout(1);\n"
+        "  await new Promise((resolve) => setTimeout(resolve, 20)); signal.throwIfAborted(); };\n"
+        f"const operation = async function* () {{ yield {{ value: 1 }}; {statement}; }};\n"
+        "const result = await callOperation(operation, "
+        "{ retryable: true, partial_result_allowed: true }, 5000);\n"
+        "process.stdout.write(JSON.stringify(result));"
+    )
+    assert result["failure"]["kind"] == kind
+    assert result["failure"]["retryable"] is retryable
+    assert "private" not in result["failure"]["detail"]
+    assert result["items"] == [{"value": 1}]
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_always_ready_stream_stops_at_the_deadline(allowed):
+    result = run_typescript(
+        "let produced = 0; let closed = false; let aborted;\n"
+        "const operation = async function* (signal) { try { while (produced < 2000000) "
+        "yield { value: produced++ }; } finally { closed = true; aborted = signal.aborted; } };\n"
+        "const result = await callOperation(operation, "
+        f"{{ retryable: true, partial_result_allowed: {json.dumps(allowed)} }}, 50);\n"
+        "process.stdout.write(JSON.stringify({ failure: result.failure, status: result.status, "
+        "items: result.items.length, produced, closed, aborted }));"
+    )
+    assert result["failure"]["kind"] == "timeout"
+    assert result["failure"]["detail"] == "upstream timed out"
+    assert result["status"] == ("incomplete" if allowed else "failed")
+    assert (result["items"] > 0) is allowed
+    assert result["produced"] < 2_000_000
+    assert result["closed"] is result["aborted"] is True
+
+
+def test_always_ready_stream_can_be_cancelled():
+    result = run_typescript(
+        "const caller = new AbortController(); let produced = 0; let message;\n"
+        "const operation = async function* () { while (produced < 2000000) yield produced++; };\n"
+        "setTimeout(() => caller.abort(), 5);\n"
+        "try { await callOperation(operation, { retryable: true, partial_result_allowed: true }, "
+        "60000, {}, { signal: caller.signal }); } catch (error) { message = error.message; }\n"
+        "process.stdout.write(JSON.stringify({ message, produced }));"
+    )
+    assert result["message"] == "cancelled"
+    assert 0 < result["produced"] < 2_000_000

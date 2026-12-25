@@ -13,6 +13,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
+- Regenerating with `--force` no longer writes through a link that leaves the output
+  folder. If any file to be written is such a link, the run stops before it changes
+  anything.
+
+### Fixed
+
+- Failure contracts: two tools with the same name, such as the OpenAPI operations
+  `listItems` and `list_items`, no longer share one retry permission. Generation stops
+  with an error; rename one of them. A write could be marked retryable before.
+- `failure_runtime.py` reports an operation's malformed JSON as `malformed`, which is
+  never retryable, and its own `TimeoutError` as `timeout`. Both were `upstream_error`.
+- A stream whose items are always ready now stops at its deadline and can be cancelled.
+- Cleanup that doesn't finish no longer holds a timed-out or cancelled call. The call
+  returns after a limited wait, a timeout says `cleanup_timed_out`, and the cleanup
+  goes on in the background. The TypeScript runtime used by the contract fixtures has
+  the same fixes where it was affected.
+- The contract fixture generator (`mcpforge.failure.codegen.generate_server`) refuses a
+  folder that isn't empty, writes nothing when a plan can't be rendered, and works from
+  async code. `run_fixture` puts each server in a new subfolder of `generated_dir`.
 
 ## [0.4.0] - 2026-12-24
 
