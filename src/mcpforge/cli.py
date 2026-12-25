@@ -9,6 +9,7 @@ from typing import Any
 import click
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -40,7 +41,7 @@ from mcpforge.self_heal import attempt_fix
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
-from mcpforge.utils import strip_code_fences
+from mcpforge.utils import refuse_links, strip_code_fences
 from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
@@ -347,8 +348,10 @@ async def _run_generate(
                     SpinnerColumn(), TextColumn("{task.description}"), console=console
                 ) as progress:
                     task = progress.add_task("Attempting self-heal...", total=None)
+                    refuse_links(output_path)
                     fixed = await attempt_fix(main_code, result.errors, client)
                     if fixed:
+                        refuse_links(output_path)
                         (output_path / "server.py").write_text(fixed, encoding="utf-8")
                         progress.update(task, description="Re-validating after self-heal...")
                         result = await validate_server(
@@ -431,8 +434,10 @@ async def _run_generate(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
             ) as progress:
                 task = progress.add_task("Attempting self-heal...", total=None)
+                refuse_links(output_path)
                 fixed = await attempt_fix(server_code, result.errors, client)
                 if fixed:
+                    refuse_links(output_path)
                     (output_path / "server.py").write_text(fixed, encoding="utf-8")
                     progress.update(task, description="Re-validating after self-heal...")
                     result = await validate_server(
@@ -464,7 +469,9 @@ async def _run_update(
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Applying update...", total=None)
+        refuse_links(output_dir)
         server_code, test_code = await update_server(output_dir, request, client)
+        refuse_links(output_dir)
         progress.remove_task(task)
 
     # Backup existing files before overwriting
@@ -499,8 +506,10 @@ async def _run_update(
             SpinnerColumn(), TextColumn("{task.description}"), console=console
         ) as progress:
             task = progress.add_task("Attempting self-heal...", total=None)
+            refuse_links(output_dir)
             fixed = await attempt_fix(server_code, result.errors, client)
             if fixed:
+                refuse_links(output_dir)
                 (output_dir / "server.py").write_text(fixed, encoding="utf-8")
                 progress.update(task, description="Re-validating after self-heal...")
                 result = await validate_server(output_dir)
@@ -808,10 +817,10 @@ def generate(
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     except FileExistsError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
 
@@ -857,10 +866,10 @@ def demo(output: str, force: bool) -> None:
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     except FileExistsError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
 
@@ -898,10 +907,10 @@ def update(path: str, request: str, model: str, provider: str, yes: bool) -> Non
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
     except FileNotFoundError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
 
@@ -1121,7 +1130,7 @@ def init(
     try:
         write_server(plan, server_code, test_code, output_path, force=force)
     except FileExistsError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     console.print(f"[green]✓[/green] Scaffolded [bold]{name}[/bold] at {output_path}")

@@ -32,6 +32,15 @@ under 0.4.0, without two unfinished parts (see Removed).
     uses HTTP takes its host and port from there.
   - FastMCP's own `fastmcp run` reads the file before mcpforge's code starts, so this fix
     doesn't cover it. Start the server with one of the two commands above.
+- `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
+  is a link, also a hard link. They used to read and write through it, which could reach a
+  file outside the project.
+- Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
+  variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
+  They could load code from the current folder or make lint overwrite a file. Ruff no
+  longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails lint.
+  After `pip install --user -e`, ruff is no longer found: install mcpforge in an
+  environment of its own.
 
 ### Removed
 
@@ -56,11 +65,14 @@ under 0.4.0, without two unfinished parts (see Removed).
   wrote the code. In v0.4.0, `read_only_hint` and `idempotent_hint` also set the default
   retry permission in the failure contracts, which are gone too.
 
-### Changed
+### Fixed
 
-- `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
-  instead of `Remote MCP Ready`.
-- `--openapi-limit` must be at least 1.
+- A fresh install could bring in version 1 or later of the `anthropic` package, which no
+  longer takes `temperature`. Generating with the default model then stopped with a
+  `TypeError`. mcpforge now asks for `anthropic` below 1, and for `openai` below 4.
+  0.3.4 has the same problem: `pip install "anthropic<1"` in its environment helps there.
+- A `ruff` that fails without a message is reported instead of counting as a clean file.
+- A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 
 ## [0.4.0] - 2026-12-24
 
@@ -77,7 +89,7 @@ change is that new servers and every bundled example now ask for
   with documentation, a CLI group and credential-free fixture checks.
 - `mcpforge contracts pagination-example` writes an installable example server
   for cursor, offset or page-token pagination. Three of them are committed under
-  [examples/pagination](examples/pagination/).
+  [examples/pagination](https://github.com/saagpatel/mcpforge/tree/v0.4.0/examples/pagination).
 - Failure contracts for generated Python servers: defined behaviour for timeouts,
   cancellation and cleanup, in `failure_contracts.json` and `failure_runtime.py`.
   They are written when a tool declares a failure contract or pagination. An OpenAPI
@@ -99,6 +111,9 @@ change is that new servers and every bundled example now ask for
 
 ### Changed
 
+- `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
+  instead of `Remote MCP Ready`.
+- `--openapi-limit` must be at least 1.
 - FastMCP is now `>=3.4.10,<4` in the package, both generated-project templates,
   `fastmcp.json`, and every example.
 - Generated servers listen at other paths. `fastmcp.json` names `/mcp` instead of

@@ -68,6 +68,44 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     return ["sandbox-exec", "-p", profile, *cmd]
 
 
+# ruff's module looks for its program below the user's home folder too, if it is nowhere else.
+# HOME can point into a project, so there that search gets the usual folder instead.
+_RUN_RUFF = """\
+import runpy, sys, sysconfig
+sys.path.insert(0, sys.argv.pop(1))
+if sys.platform != "win32":
+    sysconfig.get_preferred_scheme = lambda key: "posix_prefix"
+runpy.run_module("ruff", run_name="__main__", alter_sys=True)
+"""
+
+RUFF_MISSING = (
+    "ruff was not found beside mcpforge. Install mcpforge in an environment of its own, "
+    "with `uv tool install`, pipx or in a venv."
+)
+
+
+def ruff_command(*args: str) -> list[str]:
+    """Start the ruff installed with mcpforge; use it with ruff_env().
+
+    -I: neither the current folder, nor the user's packages, nor a PYTHON* variable can run
+    code first; -B writes no __pycache__. ruff comes from the environment that mcpforge runs
+    in, or from the folder that mcpforge was imported from, which is passed on."""
+    own_folder = str(Path(__file__).resolve().parent.parent)
+    return [sys.executable, "-I", "-B", "-c", _RUN_RUFF, own_folder, *args]
+
+
+# What ruff needs to find the user's own configuration, and to start. Everything else stays
+# out: Python reads _PYTHON_SYSCONFIGDATA_PATH even with -I and could load code from the
+# current folder, and RUFF_OUTPUT_FILE would make ruff overwrite a file.
+_RUFF_VARIABLES = set("PATH HOME XDG_CONFIG_HOME XDG_CACHE_HOME TMPDIR LANG NO_COLOR".split())
+if sys.platform == "win32":
+    _RUFF_VARIABLES |= set("SYSTEMROOT USERPROFILE APPDATA LOCALAPPDATA TEMP TMP PATHEXT".split())
+
+
+def ruff_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k in _RUFF_VARIABLES or k.startswith("LC_")}
+
+
 def is_sandbox_enabled() -> bool:
     """Return True if sandboxing is active (macOS + not disabled)."""
     return not _SANDBOX_DISABLED and sys.platform == "darwin"
