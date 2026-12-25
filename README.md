@@ -161,11 +161,11 @@ Workspace paths are resolved against `MCPFORGE_WORKSPACE` and confined to it. Pr
 The [pagination contract docs](docs/pagination/README.md) describe adapter behavior,
 protocol-level list pagination, and observed traversal outcomes. Pagination
 incompleteness follows the shared [failure contract](docs/FAILURE-SEMANTICS.md).
-Run `mcpforge contracts fixtures` to compare all pagination and upstream failure
-fixtures across the supported runtimes. Regenerate or check the examples in the
-docs with `mcpforge contracts pagination-docs [--path DIR] [--check]` and
-`mcpforge contracts failure-docs [--path FILE] [--check]`. Paths default to
-`docs/pagination` and `docs/FAILURE-SEMANTICS.md` under the current directory.
+Run `mcpforge contracts fixtures` to check all pagination fixtures, and all upstream
+failure fixtures in a single-file and a multi-file Python server. Regenerate or check
+the examples in the docs with `mcpforge contracts pagination-docs [--path DIR]
+[--check]` and `mcpforge contracts failure-docs [--path FILE] [--check]`. Paths default
+to `docs/pagination` and `docs/FAILURE-SEMANTICS.md` under the current directory.
 Installable example servers for each pattern ([cursor](examples/pagination/cursor-server/),
 [offset](examples/pagination/offset-server/),
 [page-token](examples/pagination/page_token-server/)) demonstrate pagination over

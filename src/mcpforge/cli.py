@@ -681,7 +681,7 @@ def failure_docs_command(target: Path, check_only: bool) -> None:
 @contracts_cli.command("fixtures")
 @click.option("--json", "json_output", is_flag=True, help="Print machine-readable summary.")
 def contracts_fixtures_command(json_output: bool) -> None:
-    """Run every pagination and upstream failure fixture across runtimes."""
+    """Run every pagination and upstream failure fixture."""
     import tempfile
 
     from mcpforge.failure.fixtures import SERVER_TYPES, assert_expected, load_upstreams, run_fixture

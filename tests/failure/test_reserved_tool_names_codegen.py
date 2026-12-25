@@ -2,15 +2,11 @@
 
 import asyncio
 import importlib.util
-import json
-import shutil
-import subprocess
 import sys
 
 import pytest
 
 from mcpforge.failure.codegen import generate_server
-from mcpforge.failure.fixtures import _run_generated_typescript, load_upstreams
 from mcpforge.models import ServerPlan, ToolDef
 
 RESERVED_NAMES = (
@@ -93,52 +89,6 @@ def test_python_reserved_tool_names_import_and_call(tmp_path, tool_name, server_
         _clear_tools_modules()
 
 
-@pytest.mark.parametrize("tool_name", RESERVED_NAMES)
-def test_typescript_reserved_tool_names_are_callable(tmp_path, tool_name):
-    out = tmp_path / tool_name
-    generate_server(_plan(tool_name), out, "typescript")
-    descriptor = load_upstreams()[0]
-    descriptor["contract"] = _plan(tool_name).tools[0].failure_contract or descriptor["contract"]
-    descriptor["response_schema"] = {"type": "object"}
-    descriptor["script"] = [{"emit": {"ok": True}}]
-
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is required for generated TypeScript checks")
-    server_uri = json.dumps((out / "server.ts").as_uri())
-    inspect_maps = (
-        "import { FAILURE_CONTRACTS, TOOL_HANDLERS } from "
-        f"{server_uri};\n"
-        f"const name = {json.dumps(tool_name)};\n"
-        "process.stdout.write(JSON.stringify({ contracts: Object.keys(FAILURE_CONTRACTS), "
-        "handlers: Object.keys(TOOL_HANDLERS), "
-        "hasContract: Object.hasOwn(FAILURE_CONTRACTS, name), "
-        "hasHandler: Object.hasOwn(TOOL_HANDLERS, name) }));"
-    )
-    completed = subprocess.run(
-        [node, "--input-type=module", "-e", inspect_maps],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-    assert json.loads(completed.stdout) == {
-        "contracts": [tool_name],
-        "handlers": [tool_name],
-        "hasContract": True,
-        "hasHandler": True,
-    }
-
-    assert _run_generated_typescript(out, descriptor) == {
-        "status": "complete",
-        "failure": None,
-        "items": [{"ok": True}],
-    }
-    generated = (out / "server.ts").read_text(encoding="utf-8")
-    assert "Object.fromEntries([" in generated
-
-
 @pytest.mark.parametrize("server_type", ("python-single", "python-multi"))
 def test_generated_python_handler_runs_operation_cases(tmp_path, server_type):
     out = tmp_path / server_type
@@ -192,49 +142,7 @@ def test_generated_python_handler_runs_operation_cases(tmp_path, server_type):
         _clear_tools_modules()
 
 
-@pytest.mark.parametrize("mode", ("success", "malformed", "timeout", "cancellation"))
-def test_generated_typescript_handler_runs_operation_cases(tmp_path, mode):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is required for generated TypeScript operation checks")
-    out = tmp_path / "typescript"
-    generate_server(_plan("call_operation"), out, "typescript")
-    runner = out / "run_operation.ts"
-    runner.write_text(
-        """import { TOOL_HANDLERS } from './server.ts';
-const mode = process.argv[2];
-const controller = new AbortController();
-let cancellationOutcome;
-const operation = async (signal: AbortSignal) => {
-  if (mode === 'timeout' || mode === 'cancellation') {
-    await new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
-    });
-  }
-  return mode === 'malformed' ? 'wrong type' : { ok: true };
-};
-const call = TOOL_HANDLERS['call_operation'](operation, mode === 'timeout' ? 10 : 1000,
-  { type: 'object' }, {
-    signal: mode === 'cancellation' ? controller.signal : undefined,
-    onCancelled: (outcome) => { cancellationOutcome = outcome; },
-  });
-if (mode === 'cancellation') {
-  setTimeout(() => controller.abort(), 5);
-  try { await call; } catch { process.stdout.write(JSON.stringify(cancellationOutcome)); }
-} else {
-  process.stdout.write(JSON.stringify(await call));
-}
-""",
-        encoding="utf-8",
-    )
-    completed = subprocess.run(
-        [node, str(runner), mode], capture_output=True, text=True, timeout=3, check=False
-    )
-    assert completed.returncode == 0, completed.stderr
-    result = json.loads(completed.stdout)
-    if mode == "success":
-        assert result["status"] == "complete"
-    elif mode == "cancellation":
-        assert result["failure"]["kind"] == "cancelled"
-    else:
-        assert result["failure"]["kind"] == mode
+def test_typescript_shell_is_not_a_server_type(tmp_path):
+    with pytest.raises(ValueError, match="unsupported server type: typescript"):
+        generate_server(_plan("probe"), tmp_path, "typescript")
+    assert list(tmp_path.iterdir()) == []

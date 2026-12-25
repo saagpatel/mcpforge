@@ -24,25 +24,18 @@ returns partial data: the cancelled request has no MCP response. Pagination's
 `cursor_expired` and `page_shifted` are failure kinds governed by the same
 contract and resolver.
 
-The contract fixtures, the pagination examples and the TypeScript `MCP_TOOL_HANDLERS`
-adapter preserve the normalized envelope as structured content. Outcomes with
-`status: "failed"` set the MCP tool result's `isError` flag; `incomplete` outcomes
-remain ordinary results with partial items and failure details intact. Servers
-generated from a plan return the same envelope as an ordinary result: a failure
-there shows in `status`, not in `isError`. The
-lower-level `TOOL_HANDLERS` continue to return normalized envelopes for fixture
-comparison and custom MCP wiring.
+The contract fixtures and the pagination examples preserve the normalized envelope as
+structured content. Outcomes with `status: "failed"` set the MCP tool result's `isError`
+flag; `incomplete` outcomes remain ordinary results with partial items and failure
+details intact. Servers generated from a plan return the same envelope as an ordinary
+result: a failure there shows in `status`, not in `isError`.
 
-TypeScript operation calls wait for iterator shutdown before returning a timeout
-or propagating cancellation. `RuntimeOptions.cleanupTimeoutMs` bounds this wait
-(default: 1000 ms), including a factory that has not yet returned its iterable.
-If the budget expires, failure detail includes `cleanup_timed_out`; the runtime
-still attempts to close any late iterable and observes late cleanup errors.
-The budget cannot force an uncooperative JavaScript operation to stop.
+Only Python servers have this. Generated TypeScript servers don't, and there is no
+TypeScript version of the runtime.
 
 Python operation calls await iterator shutdown in the operation's own task and
 context. When a timeout or cancellation lands while a stream step is in flight,
-that step gets `CLEANUP_GRACE_S` (1 s, matching the TypeScript default) to settle
+that step gets `CLEANUP_GRACE_S` (1 s) to settle
 before it is cancelled, so a generator already running its own finalizer is not
 interrupted. A step that is still running after the grace is cancelled.
 

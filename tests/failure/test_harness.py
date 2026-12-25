@@ -3,8 +3,6 @@
 import asyncio
 import importlib.util
 import json
-import shutil
-import subprocess
 import sys
 
 import pytest
@@ -15,12 +13,7 @@ from mcpforge.failure.codegen import generate_server
 from mcpforge.failure.fixtures import load_upstreams, run_all_fixtures
 from mcpforge.models import ServerPlan, ToolDef
 
-SERVER_TYPES = ("python-single", "python-multi", "typescript")
-
-
-def test_harness_node_is_required_for_typescript():
-    if shutil.which("node") is None:
-        pytest.fail("Node.js 22.6+ is required to run the TypeScript failure harness")
+SERVER_TYPES = ("python-single", "python-multi")
 
 
 @pytest.mark.parametrize("server_type", SERVER_TYPES)
@@ -44,7 +37,6 @@ def test_harness_mode_cases(mode):
 def test_consistency_across_server_types():
     normalized = {server_type: run_all_fixtures(server_type) for server_type in SERVER_TYPES}
     assert normalized["python-single"] == normalized["python-multi"]
-    assert normalized["python-single"] == normalized["typescript"]
     serialized = {
         server_type: json.dumps(results, sort_keys=True, separators=(",", ":"))
         for server_type, results in normalized.items()
@@ -104,45 +96,3 @@ def test_generated_python_mcp_tool_error_signalling(tmp_path, server_type):
     assert failed.is_error is True
     assert failed.structured_content["status"] == "failed"
     assert failed.structured_content["items"] == []
-
-
-def test_typescript_mcp_tool_mapping(tmp_path):
-    node = shutil.which("node")
-    if node is None:
-        pytest.fail("Node.js 22.6+ is required to test TypeScript tool result mapping")
-    plan = ServerPlan(
-        name="Tool Result Fixture",
-        description="Test MCP outcome signalling.",
-        tools=[
-            ToolDef(
-                name="fixture_tool",
-                description="Return fixture output.",
-                params=[],
-                failure_contract=FailureContract(retryable=True, partial_result_allowed=True),
-            )
-        ],
-    )
-    output = generate_server(plan, tmp_path, "typescript")
-    server = output / "server.ts"
-    source = (
-        f"import {{ MCP_TOOL_HANDLERS }} from {json.dumps(server.as_uri())};\n"
-        "const failed = await MCP_TOOL_HANDLERS.fixture_tool({response_schema: "
-        "{type:'object',required:['id']},script:[{emit:{other:2}}]});\n"
-        "const incomplete = await MCP_TOOL_HANDLERS.fixture_tool({response_schema: "
-        "{type:'object',required:['id']},script:[{emit:{id:1}},{emit:{other:2}}]});\n"
-        "process.stdout.write(JSON.stringify([failed,incomplete]));\n"
-    )
-    completed = subprocess.run(
-        [node, "--input-type=module", "-e", source],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    assert completed.returncode == 0, completed.stderr
-    failed, incomplete = json.loads(completed.stdout)
-    assert failed["isError"] is True
-    assert failed["structuredContent"]["status"] == "failed"
-    assert json.loads(failed["content"][0]["text"]) == failed["structuredContent"]
-    assert incomplete["isError"] is False
-    assert incomplete["structuredContent"]["status"] == "incomplete"

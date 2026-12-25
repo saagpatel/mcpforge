@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The TypeScript version of the failure runtime. No generated server ever used it, only
+  `mcpforge contracts fixtures`, which now runs the two Python server types and no longer
+  needs Node.js.
+
 ### Security
 
 - `mcpforge-server` and `fastmcp-builder` no longer take FastMCP options from a `.env`
