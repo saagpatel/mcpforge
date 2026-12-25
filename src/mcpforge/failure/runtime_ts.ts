@@ -50,7 +50,7 @@ export type Upstream = {
 export type RuntimeOptions = {
   /** External caller cancellation. */
   signal?: AbortSignal;
-  /** Shutdown budget after timeout/cancellation, including late acquisition (default 1000ms). */
+  /** Shutdown budget after any failure, including late acquisition (default 1000ms). */
   cleanupTimeoutMs?: number;
   /** Observe the normalized cancellation outcome before cancellation escapes. */
   onCancelled?: (outcome: Outcome) => void;
@@ -140,13 +140,20 @@ function errorOutcome(contract: FailureContract, kind: FailureKind, partial: unk
 }
 
 /** Keep decoding failures and the operation's own timeouts distinguishable. Names
- * also match errors that were created in another realm. */
-function operationFailure(contract: FailureContract, error: unknown, items: unknown[]): Outcome {
-  const name = error !== null && typeof error === "object" && "name" in error ? error.name : undefined;
-  if (name === "SyntaxError") return errorOutcome(contract, "malformed", items, "upstream returned malformed data");
-  if (name === "TimeoutError") return errorOutcome(contract, "timeout", items, "upstream timed out");
-  return errorOutcome(contract, "upstream_error", items, "upstream failed");
+ * also match errors that were created in another realm; a fatal TextDecoder is
+ * recognized by the code Node.js sets. */
+function failureKind(error: unknown): FailureKind {
+  if (error === null || typeof error !== "object") return "upstream_error";
+  const { name, code } = error as { name?: unknown; code?: unknown };
+  if (name === "SyntaxError" || code === "ERR_ENCODING_INVALID_ENCODED_DATA") return "malformed";
+  return name === "TimeoutError" ? "timeout" : "upstream_error";
 }
+
+const failureDetails: Partial<Record<FailureKind, string>> = {
+  timeout: "upstream timed out",
+  malformed: "upstream returned malformed data",
+  cancelled: "upstream cancelled",
+};
 
 /** A stream whose items are always ready never lets a timer or abort event run. */
 const yieldEveryMs = 10;
@@ -167,43 +174,62 @@ export async function callOperation(
   const controller = new AbortController();
   const items: unknown[] = [];
   const deadline = performance.now() + Math.max(0, timeoutMs);
-  const timeoutReason = Symbol("timeout");
-  const cancelledReason = Symbol("cancelled");
-  let cancel: (() => void) | undefined;
-  const cancelled = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(cancelledReason);
-  });
+  const interrupted = Symbol("interrupted");
+  // The first failure decides the outcome. It is recorded before the stream is
+  // closed, so nothing that happens during cleanup can replace it.
+  let first: FailureKind | undefined;
+  let announce!: () => void;
+  const failed = new Promise<void>((resolve) => { announce = resolve; });
+  const fail = (kind: FailureKind) => {
+    first ??= kind;
+    announce();
+  };
   const onAbort = () => {
-    cancel?.();
+    fail("cancelled");
     controller.abort("cancelled");
   };
   if (options.signal?.aborted) onAbort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
 
-  const abortReason = () => controller.signal.reason === "timeout" ? timeoutReason : cancelledReason;
-  const aborted = new Promise<never>((_resolve, reject) => {
-    const stop = () => reject(abortReason());
-    if (controller.signal.aborted) stop();
-    else controller.signal.addEventListener("abort", stop, { once: true });
-  });
   const nextOrAbort = async (iterator: AsyncIterator<unknown>) => {
     let stop!: () => void;
-    const interrupted = new Promise<never>((_resolve, reject) => {
-      stop = () => reject(abortReason());
+    const aborted = new Promise<never>((_resolve, reject) => {
+      stop = () => reject(interrupted);
       controller.signal.addEventListener("abort", stop, { once: true });
     });
     try {
       // Observe late next() rejections after abort, without accumulating a new
       // race handler on the same pending abort promise for every streamed item.
-      return await Promise.race([iterator.next(), interrupted]);
+      return await Promise.race([iterator.next(), aborted]);
     } finally {
       controller.signal.removeEventListener("abort", stop);
     }
   };
-  const run = async (): Promise<Outcome> => {
+  const consume = async (iterator: AsyncIterator<unknown>): Promise<void> => {
+    let yieldedAt = performance.now();
+    while (true) {
+      const next = await nextOrAbort(iterator);
+      if (controller.signal.aborted) throw interrupted;
+      if (next.done) return;
+      const now = performance.now();
+      if (now >= deadline) {
+        fail("timeout");
+        controller.abort("timeout");
+        return;
+      }
+      if (schemaError(next.value, responseSchema)) return fail("malformed");
+      items.push(next.value);
+      if (now - yieldedAt >= yieldEveryMs) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (controller.signal.aborted) throw interrupted;
+        yieldedAt = performance.now();
+      }
+    }
+  };
+  const run = async (): Promise<void> => {
     let iterator: AsyncIterator<unknown> | undefined;
     try {
-      if (controller.signal.aborted) throw abortReason();
+      if (controller.signal.aborted) throw interrupted;
       // Retain ownership of the factory after interruption: a late
       // iterable must still be acquired and closed without consuming it.
       const result = typeof operation === "function"
@@ -212,83 +238,51 @@ export async function callOperation(
       if (result !== null && typeof result === "object" && Symbol.asyncIterator in result) {
         iterator = (result as AsyncIterable<unknown>)[Symbol.asyncIterator]();
       }
-      if (controller.signal.aborted) throw abortReason();
-      if (iterator) {
-        let yieldedAt = performance.now();
-        while (true) {
-          const next = await nextOrAbort(iterator);
-          if (controller.signal.aborted) throw abortReason();
-          if (next.done) break;
-          const now = performance.now();
-          if (now >= deadline) {
-            controller.abort("timeout");
-            throw timeoutReason;
-          }
-          if (schemaError(next.value, responseSchema)) {
-            return errorOutcome(contract, "malformed", items, "upstream returned malformed data");
-          }
-          items.push(next.value);
-          if (now - yieldedAt >= yieldEveryMs) {
-            await new Promise<void>((resolve) => setTimeout(resolve, 0));
-            if (controller.signal.aborted) throw abortReason();
-            yieldedAt = performance.now();
-          }
-        }
-      } else {
-        if (schemaError(result, responseSchema)) {
-          return errorOutcome(contract, "malformed", items, "upstream returned malformed data");
-        }
-        items.push(result);
-      }
-      return { status: "complete", failure: null, items };
+      if (controller.signal.aborted) throw interrupted;
+      if (iterator) await consume(iterator);
+      else if (schemaError(result, responseSchema)) fail("malformed");
+      else items.push(result);
+    } catch (error) {
+      fail(failureKind(error));
     } finally {
       // A single owner awaits cleanup on every exit, including late acquisition.
-      // The retained run promise observes rejection even if shutdown exceeds its budget.
       if (iterator?.return) await iterator.return();
     }
   };
 
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timeoutId = setTimeout(() => {
-      reject(timeoutReason);
-      controller.abort("timeout");
-    }, Math.max(0, timeoutMs));
-  });
-  const running = run();
+  const timeoutId = setTimeout(() => {
+    fail("timeout");
+    controller.abort("timeout");
+  }, Math.max(0, timeoutMs));
+  // Observes a cleanup rejection even if shutdown exceeds its budget.
+  const settled = run().catch((error: unknown) => fail(failureKind(error)));
+  let cleanupTimeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([running, timeout, cancelled, aborted]);
-  } catch (error) {
-    let cleanupTimedOut = false;
-    if (controller.signal.aborted) {
-      let cleanupTimeoutId: ReturnType<typeof setTimeout> | undefined;
-      try {
-        // Do not release the caller while run() is acquiring/closing its iterator.
-        // A non-cooperative factory or return() may outlive this finite budget;
-        // run() still owns late cleanup and its rejection remains observed.
-        cleanupTimedOut = await Promise.race([
-          running.then(() => false, () => false),
-          new Promise<boolean>((resolve) => {
-            cleanupTimeoutId = setTimeout(() => resolve(true),
-              Math.max(0, options.cleanupTimeoutMs ?? 1000));
-          }),
-        ]);
-      } finally {
-        if (cleanupTimeoutId !== undefined) clearTimeout(cleanupTimeoutId);
-      }
-    }
-    const cleanupDetail = cleanupTimedOut ? "; cleanup_timed_out" : "";
+    await Promise.race([settled, failed]);
+    if (first === undefined) return { status: "complete", failure: null, items };
+    // Do not release the caller while run() is acquiring/closing its iterator.
+    // A non-cooperative factory or return() may outlive this finite budget;
+    // run() still owns late cleanup.
+    const cleanupTimedOut = await Promise.race([
+      settled.then(() => false),
+      new Promise<boolean>((resolve) => {
+        cleanupTimeoutId = setTimeout(() => resolve(true),
+          Math.max(0, options.cleanupTimeoutMs ?? 1000));
+      }),
+    ]);
     // Caller cancellation takes priority while another outcome (including a
     // cleanup error or timeout) is settling, just as it does in Python.
-    if (options.signal?.aborted || error === cancelledReason) {
-      const outcome = errorOutcome(contract, "cancelled", items, "upstream cancelled" + cleanupDetail);
+    const kind: FailureKind = options.signal?.aborted ? "cancelled" : first;
+    const detail = (failureDetails[kind] ?? "upstream failed") + (cleanupTimedOut ? "; cleanup_timed_out" : "");
+    const outcome = errorOutcome(contract, kind, items, detail);
+    if (kind === "cancelled") {
       options.onCancelled?.(outcome);
       throw new Error("cancelled");
     }
-    if (error === timeoutReason) return errorOutcome(contract, "timeout", items, "upstream timed out" + cleanupDetail);
-    return operationFailure(contract, error, items);
+    return outcome;
   } finally {
-    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    clearTimeout(timeoutId);
+    clearTimeout(cleanupTimeoutId);
     options.signal?.removeEventListener("abort", onAbort);
     controller.abort("released");
   }

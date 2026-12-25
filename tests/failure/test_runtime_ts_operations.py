@@ -254,6 +254,12 @@ def test_call_operation_schema_checks_use_own_properties(schema):
     [
         ("JSON.parse('{bad')", "malformed", False),
         ("await new Response('{bad').json()", "malformed", False),
+        (
+            "new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array([255]))",
+            "malformed",
+            False,
+        ),
+        ("null.missing", "upstream_error", True),
         ("await expired()", "timeout", True),
         ("throw new Error('private')", "upstream_error", True),
         ("throw null", "upstream_error", True),

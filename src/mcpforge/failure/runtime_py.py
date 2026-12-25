@@ -11,6 +11,11 @@ import json
 import math
 
 _TRANSIENT = {"timeout", "upstream_error", "cursor_expired", "page_shifted"}
+_DETAILS = {
+    "timeout": "upstream timed out",
+    "malformed": "upstream returned malformed data",
+    "upstream_error": "upstream failed",
+}
 # How long a stopped stream's in-flight step may settle before it is cancelled, so a
 # generator already running its own finalizer is not interrupted. The same budget then
 # bounds the wait for cleanup (TypeScript's cleanupTimeoutMs default).
@@ -19,6 +24,15 @@ CLEANUP_GRACE_S = 1.0
 _YIELD_EVERY_S = 0.01
 # Strong references to operations that outlived the cleanup budget.
 _LATE_CLEANUPS = set()
+
+
+def _failure_kind(error):
+    """Keep decoding failures and the operation's own timeouts distinguishable."""
+    if isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+        return "malformed"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    return "cancelled" if isinstance(error, asyncio.CancelledError) else "upstream_error"
 
 
 def _observe_late_cleanup(task):
@@ -95,18 +109,19 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
     stopped = False
     finalizing = False
     stepping = False
-    expired = False
     loop = asyncio.get_running_loop()
     timeout = None if timeout_s is None else max(0, timeout_s)
     deadline = None if timeout is None else loop.time() + timeout
+    # Resolved with the kind of the first failure, before the stream is closed, so
+    # that nothing which happens during cleanup can replace it.
+    failure = loop.create_future()
 
-    def outcome(kind, detail):
-        result = resolve_failure(contract, kind, bool(items), detail)
-        result["items"] = list(items) if result["failure"]["partial_result"] else []
-        return result
+    def fail(kind):
+        if not stopped and not failure.done():
+            failure.set_result(kind)
 
     async def run():
-        nonlocal finalizing, stepping, expired
+        nonlocal finalizing, stepping
         value = operation() if callable(operation) else operation
         if inspect.isawaitable(value):
             value = await value
@@ -127,15 +142,19 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
                     now = loop.time()
                     if deadline is not None and now >= deadline:
                         # Ready items can starve the timer that watches the deadline.
-                        expired = True
+                        fail("timeout")
                         break
                     if response_schema is not None and not _valid(item, response_schema):
-                        return outcome("malformed", "upstream returned malformed data")
+                        fail("malformed")
+                        break
                     items.append(item)
                     if now - yielded_at >= _YIELD_EVERY_S:
                         # Let the timer and caller cancellation run.
                         await asyncio.sleep(0)
                         yielded_at = loop.time()
+            except (Exception, asyncio.CancelledError) as error:
+                fail(_failure_kind(error))
+                raise
             finally:
                 finalizing = True
                 close = getattr(iterator, "aclose", None)
@@ -145,16 +164,16 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
                     await close()
         elif not stopped:
             if response_schema is not None and not _valid(value, response_schema):
-                return outcome("malformed", "upstream returned malformed data")
-            items.append(value)
-        return {"status": "complete", "failure": None, "items": items}
+                fail("malformed")
+            else:
+                items.append(value)
 
     # Own the task separately: wait_for can replace caller cancellation with an
     # exception raised by the operation's finalizer, or accept a late result if
     # the operation suppresses cancellation.
     task = asyncio.create_task(run())
     caller_cancelled = False
-    timed_out = False
+    kind = None
 
     async def settle():
         """Wait for the task within the budget, remembering caller cancellation."""
@@ -167,12 +186,18 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
                 caller_cancelled = True
 
     try:
-        done, _ = await asyncio.wait({task}, timeout=timeout)
-        timed_out = not done
+        done, _ = await asyncio.wait(
+            {task, failure}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+        )
+        if not done:
+            kind = "timeout"
     except asyncio.CancelledError:
         caller_cancelled = True
-    if timed_out or caller_cancelled:
-        stopped = True
+    if failure.done():
+        kind = failure.result()
+    stopped = True
+    detail = ""
+    if not task.done():
         if stepping and not finalizing:
             # A generator step may already be running its own finalizer (natural
             # exhaustion or an error inside anext); cancelling now would interrupt
@@ -183,31 +208,22 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
             task.cancel()
         if not task.done():
             await settle()
-        if not task.done():
-            # Cleanup outlived its budget. Release the caller, but keep the task
-            # alive so it can finish, and observe its eventual result.
-            _LATE_CLEANUPS.add(task)
-            task.add_done_callback(_observe_late_cleanup)
-            if caller_cancelled:
-                raise asyncio.CancelledError
-            return outcome("timeout", "upstream timed out; cleanup_timed_out")
-
-    timed_out = timed_out or expired
-    try:
-        result = task.result()
-    except asyncio.CancelledError:
-        if not timed_out:
-            raise
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        result = outcome("malformed", "upstream returned malformed data")
-    except TimeoutError:
-        result = outcome("timeout", "upstream timed out")
-    except Exception:
-        result = outcome("upstream_error", "upstream failed")
-    if caller_cancelled:
+    if not task.done():
+        # Cleanup outlived its budget. Release the caller, but keep the task alive
+        # so it can finish, and observe its eventual result.
+        _LATE_CLEANUPS.add(task)
+        task.add_done_callback(_observe_late_cleanup)
+        detail = "; cleanup_timed_out"
+    elif task.cancelled():
+        kind = kind or "cancelled"
+    elif task.exception() is not None:
+        kind = kind or _failure_kind(task.exception())
+    if caller_cancelled or kind == "cancelled":
         raise asyncio.CancelledError
-    if timed_out:
-        return outcome("timeout", "upstream timed out")
+    if kind is None:
+        return {"status": "complete", "failure": None, "items": items}
+    result = resolve_failure(contract, kind, bool(items), _DETAILS[kind] + detail)
+    result["items"] = list(items) if result["failure"]["partial_result"] else []
     return result
 
 

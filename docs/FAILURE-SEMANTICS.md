@@ -33,15 +33,11 @@ there shows in `status`, not in `isError`. The
 lower-level `TOOL_HANDLERS` continue to return normalized envelopes for fixture
 comparison and custom MCP wiring.
 
-Tool names must be unique in a plan with failure contracts. Generation stops before
-writing when two tools share a name, for example the OpenAPI operations `listItems`
-and `list_items`: they would share one contract, and with it a retry permission.
-
 An operation's own errors keep their kind when the runtime can recognize it:
 
 | The operation raises | `kind` |
 |---|---|
-| Python `json.JSONDecodeError` or `UnicodeDecodeError`; TypeScript error named `SyntaxError` (`JSON.parse`, `response.json()`) | `malformed` |
+| Python `json.JSONDecodeError` or `UnicodeDecodeError`; TypeScript error named `SyntaxError` (`JSON.parse`, `response.json()`), or the error of a fatal `TextDecoder` in Node.js | `malformed` |
 | Python `TimeoutError`; TypeScript error named `TimeoutError` (`AbortSignal.timeout()`) | `timeout` |
 | Anything else, including a client library's own timeout class such as `httpx.TimeoutException` | `upstream_error` |
 
@@ -51,25 +47,27 @@ is dropped, and items accepted before it follow the partial-result rule. Such a 
 also yields to the event loop about every 10 ms, so the caller can cancel it. Code
 that blocks inside one step cannot be interrupted.
 
-TypeScript operation calls wait for iterator shutdown before returning a timeout
-or propagating cancellation. `RuntimeOptions.cleanupTimeoutMs` bounds this wait
-(default: 1000 ms), including a factory that has not yet returned its iterable.
-If the budget expires, failure detail includes `cleanup_timed_out`; the runtime
-still attempts to close any late iterable and observes late cleanup errors.
-The budget cannot force an uncooperative JavaScript operation to stop.
+The first failure decides the outcome. It is recorded before the stream is closed, so
+cleanup that then raises or runs out of time does not change its kind, its retry
+permission or the partial items. Only the caller's own cancellation takes precedence.
+A cleanup error decides the outcome only when nothing failed before it.
 
-Python operation calls await iterator shutdown in the operation's own task and
-context. When a timeout or cancellation lands while a stream step is in flight,
-that step gets `CLEANUP_GRACE_S` (1 s, matching the TypeScript default) to settle
-before it is cancelled, so a generator already running its own finalizer is not
-interrupted. A step that is still running after the grace is cancelled.
+After any failure, both runtimes wait for the stream to close, but only for a limited
+time: `RuntimeOptions.cleanupTimeoutMs` in TypeScript (default 1000 ms) and
+`CLEANUP_GRACE_S` in Python (1 s). If the time runs out, the failure detail ends in
+`cleanup_timed_out`. Cleanup is not cancelled then: it goes on, and its late result or
+error is observed. A cancelled call still raises. In TypeScript the wait includes a
+factory that has not yet returned its iterable; a late iterable is still closed. The
+limit cannot force an uncooperative operation to stop.
 
-The wait for the cleanup that follows has the same limit, so a timed-out or cancelled
-call returns at most about two graces later. Cleanup that needs longer is not
-cancelled: it goes on in its own task and its late result or error is observed. A
-timeout then reports `cleanup_timed_out` in its detail, and a cancelled call still
-raises `CancelledError`. Closing the event loop ends cleanup that is still running.
-A call without a timeout has no limit on cleanup until it is cancelled.
+Python closes the iterator in the operation's own task and context. When a timeout or
+cancellation lands while a stream step is in flight, that step first gets
+`CLEANUP_GRACE_S` to settle before it is cancelled, so a generator already running its
+own finalizer is not interrupted. A step that is still running after the grace is
+cancelled. The limit for the cleanup that follows comes on top, so such a call returns
+at most about two graces later. Closing the event loop ends cleanup that is still
+running. In both runtimes, a stream that ended without a failure waits for its cleanup
+until the deadline, and without a deadline until it is cancelled.
 
 The examples below are generated from the packaged synthetic upstream fixtures
 and the Python runtime. Regenerate them with

@@ -233,7 +233,7 @@ def assert_lifecycle(mode, result):
         else "timeout"
         if "timeout" in mode
         else "malformed"
-        if mode == "malformed"
+        if mode.startswith("malformed")
         else "upstream_error"
     )
     partial = kind != "cancelled" and (not mode.startswith("late_") or "late_next" in mode)
