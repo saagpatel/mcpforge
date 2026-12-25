@@ -230,3 +230,18 @@ def test_ruff_starts_from_a_folder_with_a_path_separator_in_its_name(
     )
     assert run.stdout.splitlines() == ["own ['check', 'x.py']"], run.stderr
     assert not list(tmp_path.rglob("__pycache__"))
+
+
+@pytest.mark.parametrize(
+    ("platform", "own", "appdata", "scheme"),
+    [
+        ("linux", "/x", "/x", "posix_prefix"),
+        ("darwin", "/x", "", "posix_prefix"),
+        ("win32", r"C:\Py\Lib\site-packages", r"C:\project", "nt"),
+        ("win32", r"C:\Py\Lib\site-packages", "", "nt"),
+        ("win32", r"C:\U\Roaming2\x", r"C:\U\Roaming", "nt"),
+        ("win32", r"C:\U\Roaming\Python\x", "c:\\u\\roaming\\", "nt_user"),
+    ],
+)
+def test_where_ruff_looks_last(platform: str, own: str, appdata: str, scheme: str) -> None:
+    assert sandbox._last_scheme(platform, own, appdata) == scheme

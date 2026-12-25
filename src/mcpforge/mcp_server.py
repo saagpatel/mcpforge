@@ -25,7 +25,7 @@ from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
-from mcpforge.utils import refuse_links
+from mcpforge.utils import folder_id, refuse_links
 from mcpforge.validator import uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
@@ -48,6 +48,8 @@ from fastmcp.exceptions import ToolError  # noqa: E402
 # Programs started from here, such as a generated server's tests, keep reading their own.
 if _chosen_env_file is None:
     del os.environ["FASTMCP_ENV_FILE"]
+else:
+    os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file
 
 mcp = FastMCP(
     "mcpforge",
@@ -247,9 +249,10 @@ async def update(
     """
     client = _get_client(model, provider)
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
-    refuse_links(out_dir)
+    folder = folder_id(out_dir)
+    refuse_links(out_dir, folder)
     server_code, test_code = await update_server(out_dir, request, client)
-    refuse_links(out_dir)
+    refuse_links(out_dir, folder)
     (out_dir / "server.py").write_text(server_code, encoding="utf-8")
     (out_dir / "test_server.py").write_text(test_code, encoding="utf-8")
     sync_err = await uv_sync(out_dir)

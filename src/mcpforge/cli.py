@@ -41,7 +41,7 @@ from mcpforge.self_heal import attempt_fix
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
-from mcpforge.utils import refuse_links, strip_code_fences
+from mcpforge.utils import folder_id, refuse_links, strip_code_fences
 from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
@@ -317,6 +317,7 @@ async def _run_generate(
             console.print(f"[dim]Written to {output_path} ({len(files)} files)[/dim]")
 
             # Plan-to-code conformance check
+            folder = folder_id(output_path)
             main_code = files.get("server.py", "")
             conformance_warnings = check_plan_conformance(main_code, plan)
             for warning in conformance_warnings:
@@ -348,10 +349,10 @@ async def _run_generate(
                     SpinnerColumn(), TextColumn("{task.description}"), console=console
                 ) as progress:
                     task = progress.add_task("Attempting self-heal...", total=None)
-                    refuse_links(output_path)
+                    refuse_links(output_path, folder)
                     fixed = await attempt_fix(main_code, result.errors, client)
                     if fixed:
-                        refuse_links(output_path)
+                        refuse_links(output_path, folder)
                         (output_path / "server.py").write_text(fixed, encoding="utf-8")
                         progress.update(task, description="Re-validating after self-heal...")
                         result = await validate_server(
@@ -406,6 +407,7 @@ async def _run_generate(
             console.print(f"[yellow]Warning:[/yellow] {warning}")
 
         # Stage 4: Sync + Validate
+        folder = folder_id(output_path)
         with Progress(
             SpinnerColumn(), TextColumn("{task.description}"), console=console
         ) as progress:
@@ -434,10 +436,10 @@ async def _run_generate(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
             ) as progress:
                 task = progress.add_task("Attempting self-heal...", total=None)
-                refuse_links(output_path)
+                refuse_links(output_path, folder)
                 fixed = await attempt_fix(server_code, result.errors, client)
                 if fixed:
-                    refuse_links(output_path)
+                    refuse_links(output_path, folder)
                     (output_path / "server.py").write_text(fixed, encoding="utf-8")
                     progress.update(task, description="Re-validating after self-heal...")
                     result = await validate_server(
@@ -460,6 +462,7 @@ async def _run_update(
 ) -> None:
     """Async orchestration for the update command."""
     output_dir = Path(path)
+    folder = folder_id(output_dir)
     client = _create_cli_client(provider, model)
 
     console.print(Panel(request, title="Update request"))
@@ -469,9 +472,9 @@ async def _run_update(
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Applying update...", total=None)
-        refuse_links(output_dir)
+        refuse_links(output_dir, folder)
         server_code, test_code = await update_server(output_dir, request, client)
-        refuse_links(output_dir)
+        refuse_links(output_dir, folder)
         progress.remove_task(task)
 
     # Backup existing files before overwriting
@@ -506,10 +509,10 @@ async def _run_update(
             SpinnerColumn(), TextColumn("{task.description}"), console=console
         ) as progress:
             task = progress.add_task("Attempting self-heal...", total=None)
-            refuse_links(output_dir)
+            refuse_links(output_dir, folder)
             fixed = await attempt_fix(server_code, result.errors, client)
             if fixed:
-                refuse_links(output_dir)
+                refuse_links(output_dir, folder)
                 (output_dir / "server.py").write_text(fixed, encoding="utf-8")
                 progress.update(task, description="Re-validating after self-heal...")
                 result = await validate_server(output_dir)

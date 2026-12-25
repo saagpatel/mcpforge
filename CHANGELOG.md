@@ -27,14 +27,15 @@ under 0.4.0, without two unfinished parts (see Removed).
     your MCP client's settings), or start it only in folders whose `.env` you know.
   - If you set FastMCP options in a `.env` on purpose: use real environment variables, or
     name the file in `FASTMCP_ENV_FILE`.
-  - Servers that mcpforge generated still read a `.env` in the folder they are started in,
-    as every FastMCP server does. They name their transport in the code, but a server that
+  - Python servers that mcpforge generated still read a `.env` in the folder they are started
+    in, as every FastMCP server does. They name their transport in the code, but a server that
     uses HTTP takes its host and port from there.
   - FastMCP's own `fastmcp run` reads the file before mcpforge's code starts, so this fix
     doesn't cover it. Start the server with one of the two commands above.
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
-  is a link, also a hard link. They used to read and write through it, which could reach a
-  file outside the project.
+  is a link, also a hard link, or if the project folder was replaced during the call. They
+  used to read and write through it, which could reach a file outside the project. A program
+  that swaps files at the very moment of writing is not stopped.
 - Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
   variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
   They could load code from the current folder or make lint overwrite a file. Ruff no

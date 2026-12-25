@@ -68,15 +68,27 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     return ["sandbox-exec", "-p", profile, *cmd]
 
 
-# ruff's module looks for its program below the user's home folder too, if it is nowhere else.
-# HOME can point into a project, so there that search gets the usual folder instead.
 _RUN_RUFF = """\
 import runpy, sys, sysconfig
 sys.path.insert(0, sys.argv.pop(1))
-if sys.platform != "win32":
-    sysconfig.get_preferred_scheme = lambda key: "posix_prefix"
+scheme = sys.argv.pop(1)
+sysconfig.get_preferred_scheme = lambda key: scheme
 runpy.run_module("ruff", run_name="__main__", alter_sys=True)
 """
+
+
+def _last_scheme(platform: str, own_folder: str, appdata: str) -> str:
+    """Where ruff's module looks for its program if it is nowhere else.
+
+    By itself it takes the user's folder, from HOME or APPDATA. Both can point into a project,
+    so it gets the usual folder instead. Only on Windows, `pip install --user` needs the
+    user's folder; there it counts if mcpforge itself is installed below APPDATA.
+    """
+    if platform != "win32":
+        return "posix_prefix"
+    inside = appdata and own_folder.lower().startswith(appdata.lower().rstrip("\\/") + "\\")
+    return "nt_user" if inside else "nt"
+
 
 RUFF_MISSING = (
     "ruff was not found beside mcpforge. Install mcpforge in an environment of its own, "
@@ -91,7 +103,8 @@ def ruff_command(*args: str) -> list[str]:
     code first; -B writes no __pycache__. ruff comes from the environment that mcpforge runs
     in, or from the folder that mcpforge was imported from, which is passed on."""
     own_folder = str(Path(__file__).resolve().parent.parent)
-    return [sys.executable, "-I", "-B", "-c", _RUN_RUFF, own_folder, *args]
+    scheme = _last_scheme(sys.platform, own_folder, os.environ.get("APPDATA", ""))
+    return [sys.executable, "-I", "-B", "-c", _RUN_RUFF, own_folder, scheme, *args]
 
 
 # What ruff needs to find the user's own configuration, and to start. Everything else stays
