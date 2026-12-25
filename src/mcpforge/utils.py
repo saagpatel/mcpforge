@@ -1,7 +1,9 @@
 """Shared utilities for mcpforge."""
 
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -27,3 +29,20 @@ def strip_code_fences(text: str) -> str:
     text = re.sub(r"^```[a-zA-Z]*\s*\n?", "", text)
     text = re.sub(r"\n?```\s*$", "", text)
     return text.strip()
+
+
+def folder_id(folder: Path) -> tuple[int, int] | None:
+    """Identify a folder, to notice later that something else has taken its place."""
+    return (os.stat(folder).st_dev, os.stat(folder).st_ino) if folder.is_dir() else None
+
+
+def replace_text(path: Path, text: str, project: tuple[int, int] | None) -> None:
+    """Put a new file in the folder that folder_id() identified, never writing through a link."""
+    if project is None or folder_id(path.parent) != project:
+        raise ValueError(f"{path.parent} is no longer the same folder; not writing {path.name}")
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".mcpforge-") as temporary:
+        new = Path(temporary, path.name)
+        new.write_text(text, encoding="utf-8")
+        if path.is_file() and not path.is_symlink():
+            new.chmod(path.stat().st_mode & 0o777)
+        os.replace(new, path)
