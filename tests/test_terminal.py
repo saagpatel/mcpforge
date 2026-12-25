@@ -17,6 +17,7 @@ import mcpforge.cli as cli_module
 from mcpforge.cli import _display_results, cli
 from mcpforge.models import ServerPlan, ToolDef, ValidationNotRunResult, ValidationResult
 from mcpforge.terminal import Terminal
+from tests.fake_process import FakeProcess, started
 
 BAD = "\x1b]0;title\x07 \x9b2J [/x]"
 SHOWN = r"\x1b]0;title\x07 \x9b2J [/x]"
@@ -51,10 +52,9 @@ def test_no_command_prints_control_characters(tmp_path: Path, monkeypatch, comma
     plan = ServerPlan(
         name=BAD, slug="x", description="", tools=[ToolDef(name=BAD, description="", params=[])]
     )
-    process = AsyncMock(returncode=1)
-    process.communicate.return_value = (b"", BAD.encode())
+    runs = [FakeProcess(stderr=BAD.encode(), returncode=1) for _ in range(5)]
     with (
-        patch("asyncio.create_subprocess_exec", return_value=process),
+        patch("mcpforge.sandbox.Popen", side_effect=started(*runs)),
         patch("mcpforge.cli._create_cli_client", return_value=AsyncMock()),
         patch("mcpforge.cli.extract_plan", new=AsyncMock(return_value=plan)),
         patch("mcpforge.cli.generate_server_ts", new=AsyncMock(return_value="")),

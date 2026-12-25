@@ -16,13 +16,14 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from mcpforge import validator
+from mcpforge import sandbox, validator
 from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
 from mcpforge.validator import (
     NO_PYTEST,
     _matches,
     _python,
+    check_import,
     project_environment,
     run_tests,
     uv_sync,
@@ -331,6 +332,77 @@ async def test_a_pytest_the_environment_only_inherits_does_not_count(
     )
 
 
+# A child that inherits the output and keeps writing to a file, for 60 seconds at most.
+CHILD = """
+import os, subprocess, sys, time
+code = '''
+import os, time
+end = time.monotonic() + 60
+while time.monotonic() < end and not os.path.exists("stop"):
+    print(1, file=open("ticks", "a"), flush=True)
+    time.sleep(0.01)
+'''
+subprocess.Popen([sys.executable, "-c", code])
+while not os.path.exists("ticks"):
+    time.sleep(0.01)
+"""
+
+
+async def _grows(ticks: Path) -> bool:
+    size = ticks.stat().st_size
+    await asyncio.sleep(1)
+    return ticks.stat().st_size > size
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there only the process itself is ended")
+@pytest.mark.parametrize("step", ["import", "tests"])
+@pytest.mark.parametrize("ending", ["finished", "timeout", "cancelled", "cancelled at the start"])
+async def test_what_a_step_started_ends_with_it(
+    project: Path, monkeypatch, step: str, ending: str
+) -> None:
+    environment, ticks = Path(sys.prefix), project / "ticks"
+    for name in ("_IMPORT_TIMEOUT", "_TEST_TIMEOUT"):
+        monkeypatch.setattr(validator, name, 10.0 if ending == "timeout" else 60.0)
+    code = CHILD + ("" if ending == "finished" else "time.sleep(60)\n") + "mcp = 1\n"
+    if step == "import":
+        (project / "server.py").write_text(code)
+        running = asyncio.create_task(check_import(project, environment))
+    else:
+        (project / "test_server.py").write_text(code + "def test_it(): pass\n")
+        running = asyncio.create_task(run_tests(project, environment))
+
+    def cancelled_before_the_process_is_known(*args, **options):
+        process = subprocess.Popen(*args, **options)
+        while not ticks.exists() and process.poll() is None:
+            time.sleep(0.01)
+        running.cancel()
+        return process
+
+    try:
+        if ending == "cancelled at the start":
+            monkeypatch.setattr(sandbox, "Popen", cancelled_before_the_process_is_known)
+        if ending == "cancelled":
+            while not ticks.exists() and not running.done():
+                await asyncio.sleep(0.01)
+            assert not running.done(), running.result()
+            running.cancel()
+        if ending.startswith("cancelled"):
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(running, 60)
+        else:
+            with patch.object(sandbox, "_end", wraps=sandbox._end) as end:
+                result = await asyncio.wait_for(running, 60)
+            assert result[0] is (ending == "finished"), result
+            assert ("timed out after 10 seconds" in str(result[-1])) is (ending == "timeout")
+            # After a normal end, the number can be somebody else's: nothing is signalled.
+            assert end.called is (ending == "timeout")
+        assert await _grows(ticks) is (ending == "finished")
+    finally:
+        (project / "stop").touch()
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
 @pytest.mark.parametrize(
     ("platform", "files", "python", "folders", "marked"),
     [
@@ -471,10 +543,20 @@ def test_a_full_path_to_an_environment_needs_no_project(project: Path, monkeypat
         project_environment(inner)
 
 
+async def test_a_server_that_cannot_be_read_is_a_result(project: Path) -> None:
+    (project / "server.py").write_bytes(b"x = '\xff'\n")
+    result = await validate(str(project))
+    assert result["validation_mode"] == "not_run" and "not UTF-8" in result["errors"][0]
+
+    (project / "server.py").write_text("x = " + "-" * 100_000 + "1\n")
+    result = await validate_server(project)
+    assert result.syntax_ok is False and "cannot parse" in result.errors[0]
+
+
 async def test_a_python_that_cannot_start_is_reported(project: Path, monkeypatch) -> None:
     python = _python(Path(sys.prefix))
     with (
-        patch("asyncio.create_subprocess_exec", side_effect=PermissionError(13, "denied")),
+        patch("mcpforge.sandbox.Popen", side_effect=PermissionError(13, "denied")),
         patch("mcpforge.cli.sync_project", return_value=None),
     ):
         result = await validate(str(project))

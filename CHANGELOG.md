@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
 - `validate` answers at once for a folder without a server, and for one where `server.py`
   or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
+- `validate` answers `not_run` for a `server.py` it cannot read, instead of failing.
+- When the import check, the tests, `tsc` or Vitest run out of time or are cancelled, what
+  is still in their process group is ended as well. It could run on, and hold up the
+  answer. What a step leaves behind after a normal end, or what moved out of the group,
+  runs on. On Windows only the step itself is ended.
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
   set. The import check and the tests ignore the two as well.
 - `validate` says so when a test run fails without a failed test, and shows the end of the
