@@ -71,11 +71,11 @@ def run_python_fixture(upstream: dict[str, Any]) -> dict[str, Any]:
 def run_fixture(
     server_type: str,
     upstream: dict[str, Any],
-    generated_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run one upstream fixture for a generated server type.
 
-    The generated servers run the exact vendored runtime in-process.
+    The server is generated into a temporary folder and runs the exact vendored
+    runtime in-process.
     """
     if server_type not in SERVER_TYPES:
         raise ValueError(f"unsupported server type: {server_type}")
@@ -92,18 +92,9 @@ def run_fixture(
             )
         ],
     )
-    if generated_dir is None:
-        temp_context = tempfile.TemporaryDirectory(prefix="mcpforge-fixture-")
-        out = Path(temp_context.name)
-    else:
-        temp_context = None
-        out = Path(generated_dir)
-    try:
-        generate_server(plan, out, server_type)
+    with tempfile.TemporaryDirectory(prefix="mcpforge-fixture-") as temp:
+        out = generate_server(plan, temp, server_type)
         return normalize_result(_run_generated_python(out, server_type, tool_name, upstream))
-    finally:
-        if temp_context is not None:
-            temp_context.cleanup()
 
 
 def _run_generated_python(
@@ -145,15 +136,9 @@ def _run_generated_python(
         sys.path.remove(str(generated_dir))
 
 
-def run_all_fixtures(
-    server_type: str,
-    generated_dir: str | Path | None = None,
-) -> dict[str, dict[str, Any]]:
+def run_all_fixtures(server_type: str) -> dict[str, dict[str, Any]]:
     """Run every upstream descriptor and return outcomes keyed by name."""
-    return {
-        upstream["name"]: run_fixture(server_type, upstream, generated_dir)
-        for upstream in load_upstreams()
-    }
+    return {upstream["name"]: run_fixture(server_type, upstream) for upstream in load_upstreams()}
 
 
 def assert_expected(upstream: dict[str, Any], actual: dict[str, Any]) -> None:
@@ -165,15 +150,3 @@ def assert_expected(upstream: dict[str, Any], actual: dict[str, Any]) -> None:
             f"{upstream['name']} expected {json.dumps(expected, sort_keys=True)}, "
             f"got {json.dumps(normalized, sort_keys=True)}"
         )
-
-
-def run_and_assert_all(
-    server_type: str,
-    generated_dir: str | Path | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Run all fixtures and compare each normalized result with its contract."""
-    outcomes = run_all_fixtures(server_type, generated_dir)
-    descriptors = {upstream["name"]: upstream for upstream in load_upstreams()}
-    for name, outcome in outcomes.items():
-        assert_expected(descriptors[name], outcome)
-    return outcomes

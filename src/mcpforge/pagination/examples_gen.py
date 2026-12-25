@@ -9,6 +9,7 @@ from pathlib import Path
 
 from mcpforge.pagination.datasets import load_datasets
 from mcpforge.pagination.patterns import DEFINITIONS
+from mcpforge.utils import refuse_links
 
 COMMITTED_EXAMPLE_PATTERNS = ("cursor", "offset", "page_token")
 
@@ -280,6 +281,7 @@ def generate_example(pattern: str, output_dir: str | Path) -> Path:
     """Emit a project without deleting unrelated existing output files."""
     rendered = render_example(pattern)
     output = Path(output_dir)
+    refuse_links(output, rendered)
     for name, content in rendered.items():
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)

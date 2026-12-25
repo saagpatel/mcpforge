@@ -82,22 +82,6 @@ def replace_marked_examples(document: str) -> str:
     return updated
 
 
-def failure_readme_section() -> str:
-    """Return the generated README section, including real marked examples."""
-    chunks = [
-        "## Failure semantics",
-        "",
-        "Tool handlers return a normalized outcome envelope. The effective per-tool "
-        "retry and partial-result permissions are in `failure_contracts.json`.",
-        "Generated MCP adapters preserve the envelope as structured content, set "
-        "`isError` for `failed` outcomes, and leave `incomplete` outcomes as normal "
-        "tool results.",
-        "",
-    ]
-    chunks.extend(marked_example(name, rendered) for name, rendered in render_examples().items())
-    return "\n".join(chunks) + "\n"
-
-
 def failure_docs_template() -> str:
     """Load the packaged starting document for a new output path."""
     return files("mcpforge.failure").joinpath("FAILURE-SEMANTICS.md").read_text(encoding="utf-8")

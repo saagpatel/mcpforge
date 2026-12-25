@@ -1,7 +1,10 @@
 """Shared utilities for mcpforge."""
 
 import json
+import os
 import re
+import stat
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -27,3 +30,31 @@ def strip_code_fences(text: str) -> str:
     text = re.sub(r"^```[a-zA-Z]*\s*\n?", "", text)
     text = re.sub(r"\n?```\s*$", "", text)
     return text.strip()
+
+
+def refuse_links(
+    project: Path,
+    names: Iterable[str] = ("server.py", "test_server.py", "server.py.bak", "test_server.py.bak"),
+) -> None:
+    """Stop if a file that mcpforge is about to use, or a folder on the way to it, is a link.
+
+    A link, also a hard link, can lead to a file outside the project. The project folder
+    itself may be one. The default names are the files of `update` and self-heal.
+    """
+    for name in names:
+        path = project
+        *folders, _file = parts = Path(name).parts
+        for depth, part in enumerate(parts, 1):
+            path /= part
+            if not os.path.lexists(path):
+                break
+            found = os.lstat(path)
+            if depth <= len(folders):
+                usable = stat.S_ISDIR(found.st_mode)
+            else:
+                usable = stat.S_ISREG(found.st_mode) and found.st_nlink == 1
+            if not usable:
+                raise ValueError(
+                    f"{path} is a link or not a regular file. It can lead out of the project, "
+                    "so mcpforge does not use it. Put a copy there or remove it."
+                )

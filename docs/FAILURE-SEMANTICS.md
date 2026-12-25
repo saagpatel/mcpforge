@@ -33,6 +33,10 @@ result: a failure there shows in `status`, not in `isError`.
 Only Python servers have this. Generated TypeScript servers don't, and there is no
 TypeScript version of the runtime.
 
+Tool names must be unique in a plan with failure contracts, because two tools with one
+name would share a retry permission. `mcpforge generate` refuses such a plan before it
+generates code, also in a dry run.
+
 ## What a call promises
 
 `call_operation` runs the operation in the caller's own task, inside an anyio cancel scope
