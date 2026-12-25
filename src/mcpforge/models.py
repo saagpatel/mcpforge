@@ -4,6 +4,7 @@ import re
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
     field_validator,
@@ -77,8 +78,29 @@ class ToolParam(BaseModel):
     media_type: str | None = None
 
 
+# Fields for the SafeForge receipt. A plan may carry them, but the model that writes the plan is
+# not asked for them: they are left out of the schema that goes to a provider.
+SAFEFORGE_FIELDS = (
+    "permissions",
+    "auth_scopes",
+    "data_zones",
+    "egress_destinations",
+    "read_only_hint",
+    "destructive_hint",
+    "idempotent_hint",
+    "open_world_hint",
+)
+
+
+def _without_safeforge_fields(schema: dict) -> None:
+    for name in SAFEFORGE_FIELDS:
+        schema.get("properties", {}).pop(name, None)
+
+
 class ToolDef(BaseModel):
     """Definition of a single MCP tool to generate."""
+
+    model_config = ConfigDict(json_schema_extra=_without_safeforge_fields)
 
     name: str
     description: str

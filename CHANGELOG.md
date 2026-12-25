@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps:
   install the package instead. A file named in `UV_ENV_FILE` is no longer read: export
   its variables. Without a `pyproject.toml`, `uv sync` does not run.
+- The plan that a model provider is asked for no longer lists the eight SafeForge fields of
+  a tool (`permissions`, `auth_scopes`, `data_zones`, `egress_destinations` and the four
+  `*_hint` fields). They went to the provider with every planning request. A plan that
+  carries them still loads, and the SafeForge receipt reads them as before.
 
 ### Removed
 
