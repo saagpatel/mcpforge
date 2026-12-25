@@ -690,8 +690,9 @@ async def test_validate_failed_pytest_verdict(tmp_path, monkeypatch, output, exp
     assert tuple(result[k] for k in ("valid", "tests_ok", "tests_run", "tests_failed")) == expected
 
 
-async def test_the_tests_run_with_the_projects_own_pytest(tmp_path, monkeypatch) -> None:
-    """uv would take a pytest from PATH if the project has none, and that could report success."""
+@pytest.mark.parametrize("local", [False, True])
+async def test_the_tests_run_with_the_projects_own_pytest(tmp_path, monkeypatch, local) -> None:
+    """If the project has none, neither one on PATH nor a pytest.py may report success."""
     project, elsewhere, ran = tmp_path / "project", tmp_path / "bin", tmp_path / "ran"
     project.mkdir()
     elsewhere.mkdir()
@@ -699,14 +700,16 @@ async def test_the_tests_run_with_the_projects_own_pytest(tmp_path, monkeypatch)
         '[project]\nname = "x"\nversion = "1"\nrequires-python = ">=3.12"\n'
     )
     (project / "test_server.py").write_text("def test_x(): pass\n")
+    if local:
+        (project / "pytest.py").write_text("def console_main(): return 0\n")
     venv.create(project / ".venv")  # it has no pytest
     other = elsewhere / "pytest"
     other.write_text(f"#!/bin/sh\ntouch '{ran}'\necho '1 passed in 0.01s'\n")
     other.chmod(0o755)
     monkeypatch.setenv("PATH", str(elsewhere), prepend=os.pathsep)
-    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(project / ".venv"))
 
     passed, tests_run, _, output = await run_tests(project)
 
-    assert not passed and tests_run == 0 and "No module named pytest" in output
+    assert not passed and tests_run == 0 and "No module named 'pytest'" in output
     assert not ran.exists()

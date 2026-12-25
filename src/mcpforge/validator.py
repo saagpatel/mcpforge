@@ -154,6 +154,16 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
         return False, "Import check timed out after 30 seconds"
 
 
+# What the pytest command does, but only with the pytest of the project's environment. `uv run
+# pytest` takes one from PATH if there is none, and `python -m pytest` a pytest.py in the project.
+_RUN_PYTEST = """\
+import sys
+sys.path = [folder for folder in sys.path if folder]
+from pytest import console_main
+sys.exit(console_main())
+"""
+
+
 async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     """Run pytest on the generated test_server.py.
 
@@ -163,8 +173,7 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    # Through python: `uv run pytest` takes one from PATH if the project has none.
-    base_cmd = [*UV_RUN, "python", "-m", "pytest", "test_server.py", "-v", "--tb=short"]
+    base_cmd = [*UV_RUN, "python", "-c", _RUN_PYTEST, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
