@@ -14,7 +14,7 @@ class TestSandboxedCommand:
         ):
             mock_sys.platform = "darwin"
             cmd = sandboxed_command(["uv", "run", "python"], tmp_path)
-            assert cmd[0] == "sandbox-exec"
+            assert cmd[0] == "/usr/bin/sandbox-exec"
             assert cmd[3] == "-p"
             assert "uv" in cmd
             assert "run" in cmd

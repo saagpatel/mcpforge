@@ -44,11 +44,16 @@ def _build_seatbelt_profile() -> str:
 """
 
 
+# By full path: the PATH of the sandboxed step begins with the project environment's folder.
+_SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+
 def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
-    """Wrap a command with macOS sandbox-exec if available.
+    """Wrap a command with macOS sandbox-exec.
 
     On macOS: prepends sandbox-exec with a deny-default seatbelt profile
     that blocks network access and restricts file writes to output_dir.
+    If sandbox-exec cannot start, the command does not run either.
     On other platforms: returns the command unchanged.
     If MCPFORGE_NO_SANDBOX=1: returns the command unchanged.
     """
@@ -56,7 +61,7 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
         return cmd
 
     folder = f"OUTPUT_DIR={output_dir.resolve()}"
-    return ["sandbox-exec", "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
+    return [_SANDBOX_EXEC, "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
 
 
 _RUN_RUFF = (

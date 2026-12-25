@@ -266,7 +266,7 @@ The current package version is 0.4.0, published to PyPI as `fastmcp-builder`. It
 
 ### Known risks
 
-- Generated code runs during ordinary validation. macOS uses `sandbox-exec` when available; non-macOS validation runs without that sandbox. Review generated code before use.
+- Generated code runs during ordinary validation. macOS uses `sandbox-exec` and stops if that cannot start; non-macOS validation runs without that sandbox. Review generated code before use. The project's own Python and pytest report the result, so code that wants to can report a false one.
 - Installing dependencies is never sandboxed and can run the project's own code. `mcpforge validate` and `update` run `uv sync`, and TypeScript validation runs `npm install`. Review a project that isn't yours first. The MCP server's `validate` tool doesn't install Python dependencies.
 - Python validation runs the import check and the tests with the Python of one environment and tries no other: `UV_PROJECT_ENVIRONMENT` if set, else `.venv` in the project (the nearest folder with a `pyproject.toml`) or in the uv workspace that lists it. Without any `pyproject.toml` it is the active `VIRTUAL_ENV`, else `.venv` in the folder. pytest has to be installed there. `PYTHONPATH` and `PYTHONHOME` are not passed on.
 - mcpforge looks up `uv`, `node` and `npm` through your `PATH` and trusts it, version managers included.

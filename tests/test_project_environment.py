@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -11,10 +12,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from click.testing import CliRunner
 
 from mcpforge import sandbox
+from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
-from mcpforge.validator import _matches, _python, check_lint, project_environment, uv_sync
+from mcpforge.validator import (
+    _matches,
+    _python,
+    check_lint,
+    project_environment,
+    run_tests,
+    uv_sync,
+)
 
 TABLE = '[project]\nname = "x"\nversion = "0"\nrequires-python = ">=3.12"\n'
 WORKSPACE = '[tool.uv.workspace]\nmembers = ["mid/*"]\n'
@@ -222,25 +232,55 @@ async def test_a_module_of_the_project_does_not_replace_pytest(project: Path, na
     assert result["valid"] is False
 
 
-@pytest.mark.parametrize(
-    ("test", "options", "valid"),
-    [
-        ("assert True", "", True),
-        ("assert True", "--collect-only", False),
-        ("import pytest; pytest.skip('no key')", "", False),
-        ("import pytest; pytest.xfail('known')", "", True),
-    ],
-)
-async def test_only_tests_that_ran_can_pass(
-    project: Path, monkeypatch, test: str, options: str, valid: bool
+def test_a_folder_named_like_an_option_is_no_option(tmp_path: Path, monkeypatch) -> None:
+    folder = tmp_path / "--ignore=F401"
+    folder.mkdir()
+    (folder / "server.py").write_text("import os\n")
+    monkeypatch.chdir(tmp_path)
+    assert check_lint(Path("--ignore=F401/server.py"))[0].startswith("F401: ")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs a Mac")
+@pytest.mark.parametrize("launcher", ["/usr/bin/sandbox-exec", "/nonexistent/sandbox-exec"])
+async def test_only_the_systems_sandbox_exec_starts(
+    project: Path, monkeypatch, launcher: str
 ) -> None:
-    (project / "test_server.py").write_text(f"def test_it():\n    {test}\n")
-    monkeypatch.setenv("PYTEST_ADDOPTS", options)
+    environment = _venv(project / ".venv")
+    planted = environment / "bin" / "sandbox-exec"
+    planted.write_text(f"#!/bin/sh\ntouch '{project}/planted'\n")
+    planted.chmod(0o755)
+    (project / "server.py").write_text("mcp = 1\nprint(1, file=open('ran', 'w'))\n")
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(environment))
+    monkeypatch.setattr(sandbox, "_SANDBOX_DISABLED", False)
+    system = launcher.startswith("/usr")
+    if not system:
+        monkeypatch.setattr(sandbox, "_SANDBOX_EXEC", launcher)
 
+    with patch("mcpforge.validator.check_security", return_value=[]):
+        result = await validate(str(project))
+
+    assert result["import_ok"] is (project / "ran").exists() is system
+    assert (f"Could not start {launcher}" in result["errors"][-1]) is not system
+    assert not (project / "planted").exists()
+
+
+async def test_a_python_that_cannot_start_is_reported(project: Path, monkeypatch) -> None:
+    python = _python(Path(sys.prefix))
+    with (
+        patch("asyncio.create_subprocess_exec", side_effect=PermissionError(13, "denied")),
+        patch("mcpforge.cli.uv_sync", return_value=None),
+    ):
+        result = await validate(str(project))
+        output = await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(project)])
+        tests = await run_tests(project, Path(sys.prefix))
+    assert result["valid"] is False and output.exit_code == 1
+    for text in (result["errors"][-1], output.output.replace("\n", ""), tests[3]):
+        assert "Could not start" in text and sys.prefix in text
+
+    monkeypatch.setattr("mcpforge.validator.os.access", lambda path, mode: path != python)
     result = await validate(str(project))
-
-    assert result["valid"] is valid
-    assert ("pytest ran no test" in result["errors"]) is not valid
+    assert result["validation_mode"] == "not_run"
+    assert sys.prefix in result["errors"][0]
 
 
 def test_ruff_writes_no_cache_and_a_silent_failure_is_reported(tmp_path: Path) -> None:

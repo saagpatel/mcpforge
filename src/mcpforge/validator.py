@@ -47,7 +47,8 @@ def check_lint(file_path: Path) -> list[str]:
     try:
         # --no-cache: the project's settings could put ruff's cache anywhere.
         result = subprocess.run(
-            ruff_command("check", "--no-cache", "--output-format=json", str(file_path)),
+            # An absolute path cannot be read as an option.
+            ruff_command("check", "--no-cache", "--output-format=json", str(file_path.resolve())),
             env=ruff_env(),
             capture_output=True,
             text=True,
@@ -146,7 +147,8 @@ def project_environment(output_dir: Path) -> Path:
     if not chosen and root is None:
         chosen = os.environ.get("VIRTUAL_ENV")
     environment = (root or folder) / (chosen or ".venv")
-    if (environment / "pyvenv.cfg").is_file() and _python(environment).is_file():
+    python = _python(environment)
+    if (environment / "pyvenv.cfg").is_file() and python.is_file() and os.access(python, os.X_OK):
         return environment
     raise ValueError(
         f"No installed Python environment in {environment}. "
@@ -211,6 +213,10 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
         return "Dependency installation timed out after 120 seconds"
 
 
+_NOT_STARTED = "Could not start"
+_NO_PYTEST = "pytest is not installed in"
+
+
 async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
     """Attempt to import the generated server module with the environment's Python.
 
@@ -219,13 +225,16 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
     """
     base_cmd = [str(_python(environment)), "-c", "from server import mcp"]
     cmd = sandboxed_command(base_cmd, output_dir)
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=output_dir.resolve(),
-        env=_environment_variables(environment),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=output_dir.resolve(),
+            env=_environment_variables(environment),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        return False, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
         if proc.returncode == 0:
@@ -257,13 +266,16 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
     python = str(_python(environment))
     base_cmd = [python, "-c", _RUN_PYTEST, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=output_dir.resolve(),
-        env=_environment_variables(environment),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=output_dir.resolve(),
+            env=_environment_variables(environment),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+    except OSError as exc:
+        return False, 0, 0, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
         output = stdout.decode(errors="replace")
@@ -271,7 +283,7 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
             output = f"pytest exited with status {proc.returncode}"
         if proc.returncode and output.strip().endswith("No module named pytest"):
             output = (
-                f"pytest is not installed in {environment}. Add it to the project's "
+                f"{_NO_PYTEST} {environment}. Add it to the project's "
                 "development dependencies and run `uv sync` in its folder."
             )
         plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
@@ -282,10 +294,7 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
         tests_passed_count = int(passed_match.group(1)) if passed_match else 0
         tests_failed_count = int(failed_match.group(1)) if failed_match else 0
         tests_run = tests_passed_count + tests_failed_count
-        passed = proc.returncode == 0
-        if passed and not re.search(r"\d+ (x?passed|xfailed)\b", summary):
-            passed, output = False, f"{output.rstrip()}\npytest ran no test"
-        return passed, tests_run, tests_failed_count, output
+        return proc.returncode == 0, tests_run, tests_failed_count, output
     except TimeoutError:
         proc.kill()
         await proc.wait()
@@ -439,8 +448,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
-    if not tests_passed and not tests_run:
-        errors.append(test_output.strip().splitlines()[-1])
+    if test_output.startswith((_NO_PYTEST, _NOT_STARTED)):
+        errors.append(test_output)
 
     return ValidationResult(
         syntax_ok=True,

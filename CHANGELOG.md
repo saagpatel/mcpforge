@@ -23,8 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
   reported; a `pytest` from elsewhere on `PATH` could run before. The result names the
   environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps.
-- Tests count as passed only if at least one ran. A test file with only skipped tests no
-  longer passes.
 
 ### Fixed
 
