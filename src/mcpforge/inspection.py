@@ -2,6 +2,7 @@
 
 import ast
 import re
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -19,20 +20,32 @@ def _match_names(pattern: str, text: str) -> list[str]:
     return sorted(set(re.findall(pattern, text, flags=re.MULTILINE)))
 
 
-def _tool_name(arguments: str, function: str) -> str:
-    """Read a literal positional or keyword tool name from this decorator."""
-    try:
-        call = ast.parse(f"tool{arguments}", mode="eval").body
-    except (SyntaxError, ValueError):
-        return function
-    if isinstance(call, ast.Call):
-        name = next((kw.value for kw in call.keywords if kw.arg in {"name", "name_or_fn"}), None)
-        if name is None and call.args:
-            name = call.args[0]
+# What ast.parse raises for source it cannot read. The last two mean too much nesting.
+_UNREADABLE = (SyntaxError, ValueError, RecursionError, MemoryError)
+
+
+def _given_name(decorator: ast.expr) -> tuple[str | None, bool]:
+    """The tool name written in this decorator, and whether that settles the name.
+
+    It does for no name at all and for one non-empty string. Any other form is not settled,
+    and FastMCP may use another name than the one listed."""
+    if not isinstance(decorator, ast.Call):
+        return None, True
+    names = [kw.value for kw in decorator.keywords if kw.arg in {"name", "name_or_fn"}]
+    names += decorator.args
+    unpacked = any(kw.arg is None for kw in decorator.keywords)
+    if names and isinstance(names[0], ast.Constant) and isinstance(names[0].value, str):
         # FastMCP falls back to the function's name for an empty string, as it does for no name.
-        if isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value:
-            return name.value
-    return function
+        name = names[0].value or None
+        return name, name is not None and len(names) == 1 and not unpacked
+    return None, not names and not unpacked
+
+
+def _tool_name(arguments: str, function: str) -> str:
+    try:
+        return _given_name(ast.parse(f"tool{arguments}", mode="eval").body)[0] or function
+    except _UNREADABLE:
+        return function
 
 
 def _python_tool_names(code: str) -> list[str]:
@@ -43,6 +56,38 @@ def _python_tool_names(code: str) -> list[str]:
     )
     matches = re.findall(pattern, code, re.MULTILINE)
     return sorted({_tool_name(args, function) if args else function for args, function in matches})
+
+
+def _python_tools(code: str) -> dict[str, Any]:
+    """Every function under a decorator called `tool`; `unsure` holds the names to check."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # about the inspected source, not about us
+        try:
+            nodes = list(ast.walk(ast.parse(code)))
+        except _UNREADABLE as exc:
+            found = _python_tool_names(code)
+            return {"count": len(found), "names": found, "unsure": found, "parse_error": str(exc)}
+    names: set[str] = set()
+    unsure: set[str] = set()
+    for node in nodes:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            called, calls = decorator, 0
+            while isinstance(called, ast.Call):  # @mcp.tool()() is one too
+                called, calls = called.func, calls + 1
+            if (getattr(called, "attr", None) or getattr(called, "id", None)) != "tool":
+                continue
+            given, settled = _given_name(decorator)
+            names.add(given or node.name)
+            # Without a name of its own, a decorator below can hand over another function.
+            if (
+                not settled
+                or calls > 1
+                or (given is None and decorator is not node.decorator_list[-1])
+            ):
+                unsure.add(given or node.name)
+    return {"count": len(names), "names": sorted(names), "unsure": sorted(unsure)}
 
 
 def _env_vars_from_text(text: str) -> list[str]:
@@ -119,7 +164,7 @@ def inspect_server(path: Path) -> dict[str, Any]:
         missing_files = [rel for rel in missing_files if rel != "server.py or src/server.ts"]
 
     if language == "python":
-        tools = _python_tool_names(code)
+        tools = _python_tools(code)
         resources = _match_names(
             r"^@mcp\.resource\([^\n]*\)\s*\n(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)",
             code,
@@ -128,11 +173,12 @@ def inspect_server(path: Path) -> dict[str, Any]:
             r"^@mcp\.prompt\s*\n(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)", code
         )
     elif language == "typescript":
-        tools = _match_names(r"server\.tool\(\s*[\"']([^\"']+)[\"']", code)
+        found = _match_names(r"server\.tool\(\s*[\"']([^\"']+)[\"']", code)
+        tools = {"count": len(found), "names": found}
         resources = _match_names(r"server\.resource\(\s*[\"']([^\"']+)[\"']", code)
         prompts = _match_names(r"server\.prompt\(\s*[\"']([^\"']+)[\"']", code)
     else:
-        tools = []
+        tools = {"count": 0, "names": []}
         resources = []
         prompts = []
 
@@ -174,7 +220,7 @@ def inspect_server(path: Path) -> dict[str, Any]:
         "exists": root.exists(),
         "name": name,
         "language": language,
-        "tools": {"count": len(tools), "names": tools},
+        "tools": tools,
         "resources": {"count": len(resources), "names": resources},
         "prompts": {"count": len(prompts), "names": prompts},
         "tests": {
