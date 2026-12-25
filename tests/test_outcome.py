@@ -82,13 +82,11 @@ async def test_the_terminal_gets_no_control_characters(stopped: Path, monkeypatc
     console = Console(width=500, record=True)
     with patch("mcpforge.cli.console", console):
         await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(stopped)])
-        _display_results(
-            ServerPlan(name="x", description="", tools=[]), _result(result), stopped, False
-        )
+        plan = ServerPlan(name="x", description="", tools=[])
+        _display_results(plan, _result(result), stopped, False)
     shown = console.export_text()
-    assert (
-        shown.count(r"\x1b]0;title\x07\x9b2J\rend") == 2 and shown.count(r"WARNING: \x1b[2J") == 2
-    )
+    for text in (r"\x1b]0;title\x07\x9b2J\rend", r"WARNING: \x1b[2J"):
+        assert shown.count(text) == 2
     assert not set(shown) & {"\x1b", "\x07", "\x9b", "\r"}
 
 
