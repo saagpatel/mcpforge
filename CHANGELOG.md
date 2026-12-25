@@ -65,8 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
   set. The import check and the tests ignore the two as well.
-- `validate` says so when the tests stop before any of them has a result, and shows the
-  end of their output. The MCP server's `validate` returns `errors` and `test_output` when
+- `validate` says so when no test passed or failed, and shows the end of their output. A
+  Vitest that fails without a message no longer counts as a success. The MCP server's `validate` returns `errors` and `test_output` when
   validation ran.
 - Messages with square brackets are printed as they are. They could end `validate` with
   an error of its own.

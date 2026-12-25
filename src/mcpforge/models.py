@@ -262,7 +262,7 @@ class ValidationResult(BaseModel):
 
 
 # In `errors` in place of the output itself, for the reason above.
-TESTS_STOPPED = "The test run stopped before any test had a result. Its output is in test_output."
+NO_TEST_RESULT = "No test passed or failed. See test_output."
 
 
 class ValidationNotRunResult(ValidationResult):

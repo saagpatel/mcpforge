@@ -3,6 +3,7 @@
 import asyncio
 import importlib.resources
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,12 @@ def _create_cli_client(provider: str, model: str):
 def _print_json(data: Any) -> None:
     """Print stable JSON for machine-readable CLI output."""
     click.echo(json.dumps(data, indent=2, sort_keys=True))
+
+
+def _visible(text: str) -> str:
+    """For the terminal: control characters as text, so that printed output cannot use them."""
+    text = text.replace("\r\n", "\n")
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", lambda found: ascii(found[0])[1:-1], text)
 
 
 def _validation_result_dict(result: ValidationResult) -> dict[str, Any]:
@@ -168,9 +175,9 @@ def _display_results(
         lines.append("")
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
-            lines.append(f"  {escape(err)}")
+            lines.append(f"  {escape(_visible(err))}")
     if result.tests_run == 0 and result.failed_output:
-        lines.extend(["", "Test output:", escape(result.failed_output)])
+        lines.extend(["", "Test output:", escape(_visible(result.failed_output))])
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -601,10 +608,10 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if result.errors:
         for err in result.errors:
-            console.print(f"  [yellow]{escape(err)}[/yellow]")
+            console.print(f"  [yellow]{escape(_visible(err))}[/yellow]")
     if result.tests_run == 0 and result.failed_output:
         console.print("Test output:")
-        console.print(result.failed_output, markup=False, highlight=False)
+        console.print(_visible(result.failed_output), markup=False, highlight=False)
 
     if not _validation_passed(result):
         raise SystemExit(1)
