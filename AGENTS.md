@@ -28,6 +28,7 @@
 
 ## Boundaries
 
+- Proof pictures and recordings use made-up data, never a real desktop, account or portfolio.
 - Generated MCP servers can widen local tool reach. Review generated code before installing it or wiring it into clients.
 - Do not read provider keys, `.env` files, keychains, OAuth stores, browser profiles, raw logs, private transcripts, or credential-bearing configs.
 - Cursor Cloud uses repo-local `.cursor/environment.json`; keep Cloud secrets in its environment-scoped Secrets settings only when explicitly authorized. Hosted generation checks stay opt-in.
