@@ -226,12 +226,13 @@ is blocked, with remote history and tested contents verified before delivery.
 
 ### Inspecting Python tools
 
-`mcpforge inspect` reads the source; it does not run it. It lists every function under a
+`mcpforge inspect` reads `server.py`; it does not run it. It lists every function under a
 decorator called `tool`, whatever object the decorator belongs to, with the name given
-there. A prefix added later, for example by mounting a server under a namespace, is not
-applied.
+there. Tools from other files, providers, transforms or an unpacked `**{"tools": ...}` are
+not found, and later changes are not applied: a namespace, a rename, disabling or removing
+a tool, or never mounting its server.
 
-An `uncertain` entry with the file and line marks what the source cannot settle:
+An `uncertain` entry with the file and line marks what this source leaves open:
 
 - a name that cannot be read, as with `name=SOME_VARIABLE`, `**options`, or a second
   decorator between `@mcp.tool` and the function;
@@ -241,7 +242,8 @@ An `uncertain` entry with the file and line marks what the source cannot settle:
 
 An entry can turn out to be an ordinary variable or call. A lookup that spells none of
 these, such as `getattr(mcp, "to" + "ol")`, is not found. If the file does not parse,
-inspection says so and still lists plain `@mcp.tool` functions.
+inspection says so and lists the `@mcp.tool` functions it can still recognize; that list
+may be incomplete or wrong.
 
 ## Tech Stack
 

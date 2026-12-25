@@ -1151,25 +1151,24 @@ def inspect_cmd(path: str, json_output: bool) -> None:
         _print_json(info)
         return
 
-    table = Table(title=f"mcpforge inspect: {info['name']}")
+    def counted(kind: str) -> Text:
+        # Names come from the inspected source: no markup, no terminal control characters.
+        names = [name if name.isprintable() else repr(name) for name in info[kind]["names"]]
+        return Text(f"{info[kind]['count']} ({', '.join(names) or 'none'})")
+
+    table = Table(title=Text(f"mcpforge inspect: {info['name']}"))
     table.add_column("Field", style="cyan")
-    table.add_column("Value")
-    table.add_row("Path", info["path"])
+    table.add_column("Value", overflow="fold")
+    table.add_row("Path", Text(info["path"]))
     table.add_row("Language", info["language"])
     table.add_row(
         "Tool candidates" if info.get("uncertain") else "Tools",
-        Text(f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"),
+        counted("tools"),
     )
     for issue in info.get("uncertain", []):
         table.add_row("Uncertain", Text(f"{issue['file']}: {issue['reason']}"))
-    table.add_row(
-        "Resources",
-        Text(f"{info['resources']['count']} ({', '.join(info['resources']['names']) or 'none'})"),
-    )
-    table.add_row(
-        "Prompts",
-        Text(f"{info['prompts']['count']} ({', '.join(info['prompts']['names']) or 'none'})"),
-    )
+    table.add_row("Resources", counted("resources"))
+    table.add_row("Prompts", counted("prompts"))
     table.add_row("Tests", "present" if info["tests"]["present"] else "missing")
     table.add_row("Env Vars", ", ".join(info["env_vars"]) or "none")
     table.add_row("Remote MCP Config Complete", "yes" if info["remote_mcp"]["ready"] else "no")

@@ -342,6 +342,25 @@ def test_inspect_lists_a_tool_that_may_not_be_registered(tmp_path, around):
     assert reasons == [f"Line {line}: 'public' is registered only if this code runs"]
 
 
+def test_inspect_table_shows_long_and_unprintable_names(tmp_path):
+    long = "ping_" + "a" * 90
+    names = [long, "bell\x07\x1b[2J", "half\ud800"]
+    source = "".join(f"@mcp.tool(name={ascii(n)})\ndef f{i}(): pass\n" for i, n in enumerate(names))
+    (tmp_path / "server.py").write_text(source, encoding="utf-8")
+    result = CliRunner().invoke(cli, ["inspect", str(tmp_path)], env={"COLUMNS": "80"})
+    assert result.exit_code == 0, result.output
+    shown = "".join(line.strip("│ ").split("│")[-1].strip() for line in result.output.splitlines())
+    assert long in shown and repr(names[1]) in shown and repr(names[2]) in shown
+    assert "\x1b" not in result.output and "\x07" not in result.output
+
+
+def test_inspect_keeps_warnings_about_the_source_to_itself(tmp_path, recwarn):
+    names, reasons = _inspect_source(
+        tmp_path, "import re\nre.compile('\\d')\n@mcp.tool\ndef f(): pass\n"
+    )
+    assert (names, reasons, list(recwarn)) == (["f"], [], [])
+
+
 def test_inspect_prints_names_as_written(tmp_path):
     (tmp_path / "server.py").write_text(
         "@mcp.tool(name='[blue]ping[/blue]')\ndef a(): pass\n"
@@ -395,15 +414,15 @@ def lookup(value):
 async def refresh(): pass
 
 class Catalog:
-    @classmethod
+    @staticmethod
     @server.tool(
         name="public",
     )
     @wrap
-    async def internal(cls): pass
+    async def internal(): pass
 
     @mcp.tool
-    def size(self): pass
+    def size(): pass
 """
     )
 
@@ -443,11 +462,14 @@ def test_inspect_unsupported_tool_registration(tmp_path, source):
         ("getattr(mcp, name)", []),
         ("getattr(mcp, 'to' + 'ol')", []),
         ("tool = r'''add_tool''', u't\\x6fol', b'tool'  # tool", [3, 3, 3]),
-        ("é.tool = é.tool", [3]),
+        ("é.tool = é.tool", [3, 3]),
         ("operator.attrgetter(\n    'tool', 'other', 'add_tool')(mcp)", [4, 4]),
         ("getattr(mcp, 'other', 'tool')", [3]),
         ("getattr(mcp, 'other')", []),
-        ("class State:\n    def reset(self):\n        self.tool = None\n        del obj.tool", []),
+        (
+            "class State:\n    def reset(self):\n        self.tool = None\n        del obj.tool",
+            [5, 6],
+        ),
         ("", []),
     ],
 )

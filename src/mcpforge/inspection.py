@@ -2,15 +2,15 @@
 
 Python tool inspection lists every function under a decorator called `tool`. It flags a
 name it cannot read, a function that may never be registered, each other name or string
-equal to tool or add_tool (except attributes that are assigned or deleted), and calls with
-a `tools` argument. Lookups that spell none of these, such as "to" + "ol", are outside its
-scope.
+equal to tool or add_tool, and calls with a `tools` argument. Lookups that spell none of
+these, such as "to" + "ol", are outside its scope.
 """
 
 import ast
 import re
 import tokenize
 import unicodedata
+import warnings
 from collections.abc import Iterator
 from io import StringIO
 from pathlib import Path
@@ -112,8 +112,7 @@ def _parsed_tools(tree: ast.Module) -> tuple[set[str], list[str]]:
         line = getattr(node, "lineno", line)
         if isinstance(node, ast.Call) and any(kw.arg == "tools" for kw in node.keywords):
             issues.append((line, f"Line {line}: a 'tools' argument could register tools"))
-        stored = isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load)
-        if node in listed or stored:
+        if node in listed:
             continue
         # Names and strings as Python reads them: escapes, joined strings and wide letters
         # are already resolved in the tree.
@@ -175,7 +174,9 @@ def _token_issues(code: str, exempt: set[tuple[int, int]]) -> Iterator[str]:
 
 def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
     try:
-        names, reasons = _parsed_tools(ast.parse(code))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # about the inspected source, not about us
+            names, reasons = _parsed_tools(ast.parse(code))
         return sorted(names), reasons
     except _UNREADABLE as exc:
         if isinstance(exc, SyntaxError):
@@ -187,7 +188,7 @@ def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
     names, exempt, reasons = _fallback_tools(code)
     try:
         reasons.extend(_token_issues(code, exempt))
-    except (tokenize.TokenError, SyntaxError):
+    except (tokenize.TokenError, SyntaxError, ValueError):
         pass  # Broken here too; the reason above already says so.
     return sorted(names), [file_issue, *reasons]
 
