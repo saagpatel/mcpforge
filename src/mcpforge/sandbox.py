@@ -12,16 +12,21 @@ from pathlib import Path
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
 
+# uv needs a cache it can write to even when it installs nothing. Sandboxed commands get one
+# inside the project, so the sandbox does not have to open the user's own cache, wherever uv
+# keeps it. The project is the working directory of every sandboxed command. Not in .venv:
+# that folder can be a link, or belong to another environment setting.
+UV_RUN = ("uv", "run", "--no-sync", "--cache-dir", ".uv-cache")
+
+
 # macOS seatbelt profile: deny-default, allow only what's needed.
 # {output_dir} is replaced at runtime with the actual output directory.
 def _build_seatbelt_profile(output_dir: Path) -> str:
     """Build a macOS seatbelt profile for sandboxing generated code execution.
 
-    Allows file writes to: output dir, uv cache, temp dirs.
+    Allows file writes to: output dir, temp dirs.
     Denies: network access.
     """
-    # Resolve the uv cache directory (UV_CACHE_DIR or ~/.cache/uv)
-    uv_cache = os.environ.get("UV_CACHE_DIR", str(Path.home() / ".cache" / "uv"))
     resolved_output = str(output_dir.resolve())
 
     return f"""\
@@ -31,7 +36,6 @@ def _build_seatbelt_profile(output_dir: Path) -> str:
 (allow file-write*
     (literal "/dev/null")
     (subpath "{resolved_output}")
-    (subpath "{uv_cache}")
     (subpath "/private/var/folders")
     (subpath "/var/folders")
     (subpath "/tmp")

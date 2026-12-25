@@ -217,7 +217,7 @@ dependencies = ["fastmcp>=3.4.10,<4"]
 {project_name} = "{package}.server:main"
 
 [build-system]
-requires = ["uv_build>=0.13.0,<0.14.0"]
+requires = ["uv_build>=0.13.0,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]

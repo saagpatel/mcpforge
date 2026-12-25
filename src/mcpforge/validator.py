@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import sandboxed_command
+from mcpforge.sandbox import UV_RUN, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -123,7 +123,7 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
     The command is wrapped with sandbox-exec on macOS to restrict
     network access and filesystem writes outside the output directory.
     """
-    base_cmd = ["uv", "run", "--no-sync", "python", "-c", "from server import mcp"]
+    base_cmd = [*UV_RUN, "python", "-c", "from server import mcp"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -151,7 +151,7 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    base_cmd = ["uv", "run", "--no-sync", "pytest", "test_server.py", "-v", "--tb=short"]
+    base_cmd = [*UV_RUN, "pytest", "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
