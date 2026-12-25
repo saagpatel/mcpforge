@@ -1,5 +1,7 @@
 """Tests for mcpforge AST security scanner."""
 
+import pytest
+
 from mcpforge.security import check_security
 
 
@@ -54,6 +56,25 @@ async def create_todo(title: str) -> dict:
         code = 'import shutil\nshutil.rmtree("/")\n'
         findings = check_security(code)
         assert any("shutil.rmtree" in f for f in findings)
+
+    def test_allows_only_the_anyio_names_that_protect_cleanup(self):
+        assert check_security("from anyio import CancelScope, move_on_after\n") == []
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import anyio\n",
+            "import anyio as a\n",
+            "from anyio import *\n",
+            "from anyio import CancelScope as run_process\n",
+            "from anyio import CancelScope, run_process\n",
+            "from anyio.to_process import run_sync\n",
+            "from .anyio import CancelScope\n",
+            "from failure_runtime import call_operation\n",
+        ],
+    )
+    def test_everything_else_from_anyio_still_needs_a_review(self, code):
+        assert ["WARNING: unknown import" in finding for finding in check_security(code)] == [True]
 
     def test_flags_unknown_import(self):
         code = "import boto3\n"

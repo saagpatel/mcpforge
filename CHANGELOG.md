@@ -12,6 +12,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The TypeScript version of the failure runtime. No generated server ever used it, only
   `mcpforge contracts fixtures`, which now runs the two Python server types and no longer
   needs Node.js.
+- The separate cleanup time of `failure_runtime.py` (`CLEANUP_GRACE_S`). A call now ends
+  when the operation has ended, so cleanup that hangs holds the call. The deadline and a
+  client that cancels stop a generator's own `finally` at its first real wait: put cleanup
+  that has to finish into `with CancelScope(shield=True):`, with
+  `from anyio import CancelScope`.
+
+### Fixed
+
+- Failure contracts: two tools with the same name, such as the OpenAPI operations
+  `listItems` and `list_items`, shared one retry permission, so a write could be marked
+  retryable. `generate` now refuses such a plan before it generates code. With
+  `--interactive` you can rename a tool first.
+- `generate` checks the output folder before it generates code. A folder that isn't empty
+  (without `--force`) used to be reported only after the paid model calls.
+- `generate`, `init` and `update` report a read-only file or a full disk as an error
+  message, not a traceback.
+- `failure_runtime.py` reports an operation's malformed JSON as `malformed`, which is
+  never retryable, and its own `TimeoutError` as `timeout`. Both were `upstream_error`.
+- Values, items and the end of a stream that arrive after the deadline no longer count,
+  also when the operation held the event loop. A stream whose items are always ready stops
+  at its deadline and can be cancelled.
+- An error while a stream is closed no longer replaces the failure that came first.
 
 ### Security
 
@@ -19,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
+- `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
+  is a link, also a hard link. They used to read and write through it, which could reach a
+  file outside the project.
+- `generate --force`, `init --force` and `contracts pagination-example --force` stop too if a
+  file they would write, or a folder on the way to it, is a link.
 - Self-heal sends less to the model provider when a server can't be imported: the
   exception's type, its message and the traceback lines inside `server.py`. It used to send
   the complete error output, with everything the server logged and full local paths. It also

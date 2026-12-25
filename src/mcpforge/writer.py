@@ -4,16 +4,32 @@ import importlib.resources
 import json
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from jinja2 import BaseLoader
 from jinja2.sandbox import SandboxedEnvironment
 
-from mcpforge.contracts import default_contract
-from mcpforge.failure import plan_declares_contracts
+from mcpforge.failure import check_tool_names, effective_contracts, plan_declares_contracts
 from mcpforge.models import ServerPlan
+from mcpforge.utils import refuse_links
 
 _JINJA_SYNTAX_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}")
+_PYTHON_TEMPLATES = (
+    ("pyproject.toml.j2", "pyproject.toml"),
+    ("README.md.j2", "README.md"),
+    ("config.json.j2", "config.json"),
+    ("env.example.j2", ".env.example"),
+    ("fastmcp.json.j2", "fastmcp.json"),
+)
+_TYPESCRIPT_TEMPLATES = (
+    ("ts/package.json.j2", "package.json"),
+    ("ts/tsconfig.json.j2", "tsconfig.json"),
+    ("ts/config.json.j2", "config.json"),
+    ("ts/gitignore.j2", ".gitignore"),
+    ("ts/env.example.j2", ".env.example"),
+    ("ts/README.md.j2", "README.md"),
+)
 
 
 def resolve_output_dir(
@@ -97,10 +113,7 @@ def _load_template(name: str) -> str:
 
 def _write_failure_artifacts(plan: ServerPlan, output_dir: Path) -> None:
     """Write effective per-tool contracts and the standalone Python runtime."""
-    contracts = {
-        tool.name: (tool.failure_contract or default_contract(tool)).model_dump()
-        for tool in plan.tools
-    }
+    contracts = effective_contracts(plan)
     (output_dir / "failure_contracts.json").write_text(
         json.dumps(contracts, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -108,6 +121,35 @@ def _write_failure_artifacts(plan: ServerPlan, output_dir: Path) -> None:
     (output_dir / "failure_runtime.py").write_text(
         runtime_path.read_text(encoding="utf-8"), encoding="utf-8"
     )
+
+
+def check_output_dir(
+    plan: ServerPlan,
+    output_dir: Path,
+    *,
+    force: bool,
+    language: str = "python",
+    extra: Iterable[str] = (),
+) -> None:
+    """Refuse a folder that is not empty, a link in place of a file, or repeated tool names.
+
+    Callers also use this before the model calls. Files that the model names (`extra`)
+    are only known afterwards.
+    """
+    if output_dir.exists() and any(output_dir.iterdir()) and not force:
+        raise FileExistsError(
+            f"{output_dir} already exists and is not empty. "
+            "Choose another folder, or use --force on the command line to overwrite."
+        )
+    if language == "typescript":
+        names = ["src/server.ts", "src/server.test.ts"]
+        names += [name for _template, name in _TYPESCRIPT_TEMPLATES]
+    else:
+        check_tool_names(plan)
+        names = ["server.py", "test_server.py", *(name for _template, name in _PYTHON_TEMPLATES)]
+        if plan_declares_contracts(plan):
+            names += ["failure_contracts.json", "failure_runtime.py"]
+    refuse_links(output_dir, [*names, *extra])
 
 
 def write_server(
@@ -126,10 +168,7 @@ def write_server(
         The resolved output directory path.
     """
     output_dir = output_dir.resolve()
-    if output_dir.exists() and any(output_dir.iterdir()) and not force:
-        raise FileExistsError(
-            f"{output_dir} already exists and is not empty. Use force=True to overwrite."
-        )
+    check_output_dir(plan, output_dir, force=force)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     _validate_template_context(plan)
@@ -141,13 +180,7 @@ def write_server(
     if plan_declares_contracts(plan):
         _write_failure_artifacts(plan, output_dir)
 
-    for tmpl_name, out_name in [
-        ("pyproject.toml.j2", "pyproject.toml"),
-        ("README.md.j2", "README.md"),
-        ("config.json.j2", "config.json"),
-        ("env.example.j2", ".env.example"),
-        ("fastmcp.json.j2", "fastmcp.json"),
-    ]:
+    for tmpl_name, out_name in _PYTHON_TEMPLATES:
         template_src = _load_template(tmpl_name)
         rendered = env.from_string(template_src).render(**context)
         (output_dir / out_name).write_text(rendered, encoding="utf-8")
@@ -168,13 +201,12 @@ def write_server_multi(
     `test_code` is written as test_server.py in the output directory root.
     """
     output_dir = output_dir.resolve()
-    if output_dir.exists() and any(output_dir.iterdir()) and not force:
-        raise FileExistsError(
-            f"{output_dir} already exists and is not empty. Use force=True to overwrite."
-        )
+    _validate_template_context(plan)
+    for rel_path in files:
+        _validate_rel_path(rel_path, output_dir)
+    check_output_dir(plan, output_dir, force=force, extra=files)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Write generated files (validate paths to prevent traversal)
     for rel_path, content in files.items():
         dest = _validate_rel_path(rel_path, output_dir)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -186,16 +218,9 @@ def write_server_multi(
         _write_failure_artifacts(plan, output_dir)
 
     # Render standard scaffolding templates
-    _validate_template_context(plan)
     env = SandboxedEnvironment(loader=BaseLoader(), autoescape=False)
     context = {"plan": plan}
-    for tmpl_name, out_name in [
-        ("pyproject.toml.j2", "pyproject.toml"),
-        ("README.md.j2", "README.md"),
-        ("config.json.j2", "config.json"),
-        ("env.example.j2", ".env.example"),
-        ("fastmcp.json.j2", "fastmcp.json"),
-    ]:
+    for tmpl_name, out_name in _PYTHON_TEMPLATES:
         template_src = _load_template(tmpl_name)
         rendered = env.from_string(template_src).render(**context)
         (output_dir / out_name).write_text(rendered, encoding="utf-8")
@@ -219,10 +244,7 @@ def write_server_ts(
         The resolved output directory path.
     """
     output_dir = output_dir.resolve()
-    if output_dir.exists() and any(output_dir.iterdir()) and not force:
-        raise FileExistsError(
-            f"{output_dir} already exists and is not empty. Use force=True to overwrite."
-        )
+    check_output_dir(plan, output_dir, force=force, language="typescript")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     _validate_template_context(plan)
@@ -235,14 +257,7 @@ def write_server_ts(
     (src_dir / "server.ts").write_text(server_code, encoding="utf-8")
     (src_dir / "server.test.ts").write_text(test_code, encoding="utf-8")
 
-    for tmpl_name, out_name in [
-        ("ts/package.json.j2", "package.json"),
-        ("ts/tsconfig.json.j2", "tsconfig.json"),
-        ("ts/config.json.j2", "config.json"),
-        ("ts/gitignore.j2", ".gitignore"),
-        ("ts/env.example.j2", ".env.example"),
-        ("ts/README.md.j2", "README.md"),
-    ]:
+    for tmpl_name, out_name in _TYPESCRIPT_TEMPLATES:
         template_src = _load_template(tmpl_name)
         rendered = env.from_string(template_src).render(**context)
         (output_dir / out_name).write_text(rendered, encoding="utf-8")

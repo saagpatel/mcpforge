@@ -221,7 +221,7 @@ class TestGenerate:
             patch("mcpforge.cli.attempt_fix", new=mock_fix),
         ):
             result = runner.invoke(
-                cli, ["generate", "A todo server", "--yes", "--output", str(tmp_path)]
+                cli, ["generate", "A todo server", "--yes", "--force", "--output", str(tmp_path)]
             )
 
         assert result.exit_code == 0

@@ -1,4 +1,6 @@
-"""Vendable stdlib runtime: type, required, properties, items, enum schema keywords.
+"""Vendable runtime; needs anyio, which comes with mcp.
+
+Schema keywords: type, required, properties, items, enum.
 
 A cancellation directive precedes the steps it counts; a hang counts as a step.
 The descriptor receives ``_released`` and, on cancellation, ``_cancelled_outcome``.
@@ -10,10 +12,27 @@ import inspect
 import json
 import math
 
+from anyio import CancelScope
+from anyio.lowlevel import checkpoint_if_cancelled
+
 _TRANSIENT = {"timeout", "upstream_error", "cursor_expired", "page_shifted"}
-# How long a stopped stream's in-flight step may settle before it is cancelled, so a
-# generator already running its own finalizer is not interrupted.
-CLEANUP_GRACE_S = 1.0
+_DETAILS = {
+    "timeout": "upstream timed out",
+    "malformed": "upstream returned malformed data",
+    "upstream_error": "upstream failed",
+}
+# A stream whose items are always ready never yields to the event loop by itself.
+_YIELD_EVERY_S = 0.01
+
+
+class _Malformed(ValueError):
+    """A value that does not match the response schema."""
+
+
+def _failure_kind(error):
+    if isinstance(error, (_Malformed, json.JSONDecodeError, UnicodeDecodeError)):
+        return "malformed"
+    return "timeout" if isinstance(error, TimeoutError) else "upstream_error"
 
 
 def resolve_failure(contract, kind, have_partial, detail):
@@ -79,103 +98,115 @@ def _valid(value, schema):
 
 
 async def call_operation(operation, contract, timeout_s, response_schema=None):
-    """Run an async callable or iterator; cancellation propagates after cleanup."""
+    """Run an async callable or iterator under a deadline and return its outcome.
+
+    The operation runs in the caller's task. An ``Exception`` becomes an outcome; a
+    ``CancelledError`` and everything else outside ``Exception`` is passed on. The
+    deadline covers the operation up to its last item; closing a stream comes after that.
+    """
+    try:
+        outcome = await _run_operation(operation, contract, timeout_s, response_schema)
+    except asyncio.CancelledError:
+        # MCP cancels a request through an anyio scope, which takes back only its own
+        # CancelledError. If such a scope is cancelled, this raises that one instead.
+        await checkpoint_if_cancelled()
+        raise
+    await checkpoint_if_cancelled()
+    return outcome
+
+
+async def _run_operation(operation, contract, timeout_s, response_schema):
+    loop = asyncio.get_running_loop()
+    deadline = math.inf if timeout_s is None else loop.time() + max(0, timeout_s)
     items = []
-    stopped = False
-    finalizing = False
-    stepping = False
+    kind = iterator = None
 
-    def outcome(kind, detail):
-        result = resolve_failure(contract, kind, bool(items), detail)
-        result["items"] = list(items) if result["failure"]["partial_result"] else []
-        return result
+    def check():
+        # Also without the scope: work that never suspends keeps its timer from firing.
+        if scope.cancel_called or loop.time() >= deadline:
+            raise TimeoutError
 
-    async def run():
-        nonlocal finalizing, stepping
-        value = operation() if callable(operation) else operation
-        if inspect.isawaitable(value):
-            value = await value
-        if hasattr(value, "__aiter__"):
-            iterator = value.__aiter__()
-            try:
-                while not stopped:
-                    stepping = True
+    def accept(value):
+        check()
+        if response_schema is not None and not _valid(value, response_schema):
+            raise _Malformed
+        items.append(value)
+
+    with CancelScope(deadline=deadline) as scope:
+        try:
+            value = operation() if callable(operation) else operation
+            if inspect.isawaitable(value):
+                value = await value
+            if hasattr(value, "__aiter__"):
+                iterator = value.__aiter__()
+                yielded_at = loop.time()
+                while True:
+                    if loop.time() - yielded_at >= _YIELD_EVERY_S:
+                        await asyncio.sleep(0)
+                        yielded_at = loop.time()
+                    check()
                     try:
                         item = await anext(iterator)
                     except StopAsyncIteration:
                         break
-                    finally:
-                        stepping = False
-                    if stopped:
-                        break
-                    if response_schema is not None and not _valid(item, response_schema):
-                        return outcome("malformed", "upstream returned malformed data")
-                    items.append(item)
-            finally:
-                finalizing = True
-                close = getattr(iterator, "aclose", None)
-                if close is not None:
-                    # Consume and close in the same task/Context so generator
-                    # finalizers can reset ContextVar tokens created on entry.
-                    await close()
-        elif not stopped:
-            if response_schema is not None and not _valid(value, response_schema):
-                return outcome("malformed", "upstream returned malformed data")
-            items.append(value)
+                    accept(item)
+            else:
+                accept(value)
+            check()
+        except Exception as error:
+            late = scope.cancel_called or loop.time() >= deadline
+            kind = "timeout" if late else _failure_kind(error)
+        finally:
+            if scope.cancel_called:
+                kind = kind or "timeout"
+            # Close inside the scope, but without its deadline: a generator can yield inside
+            # a scope or task group of its own, and that has to end before this one.
+            scope.deadline = math.inf
+            await _absorb_extra_cancel()
+            closing = await _close(iterator)
+            await _absorb_extra_cancel()
+            # The first failure decides.
+            kind = kind or closing
+    if kind is None:
         return {"status": "complete", "failure": None, "items": items}
+    outcome = resolve_failure(contract, kind, bool(items), _DETAILS[kind])
+    outcome["items"] = items if outcome["failure"]["partial_result"] else []
+    return outcome
 
-    # Own the task separately: wait_for can replace caller cancellation with an
-    # exception raised by the operation's finalizer, or accept a late result if
-    # the operation suppresses cancellation.
-    timeout = None if timeout_s is None else max(0, timeout_s)
-    task = asyncio.create_task(run())
-    caller = asyncio.current_task()
-    cancellation_requests = caller.cancelling()
-    caller_cancelled = False
-    timed_out = False
+
+async def _absorb_extra_cancel():
+    """Take the second cancel that Python 3.13 and later adds for a failed task group.
+
+    A task group that fails while a scope cancels the task cancels it once more, without
+    anyio's marker. Inside a cancelled scope that one is ours to take; the scope still
+    gets its own.
+    """
     try:
-        done, _ = await asyncio.wait({task}, timeout=timeout)
-        timed_out = not done
+        await checkpoint_if_cancelled()
     except asyncio.CancelledError:
-        caller_cancelled = True
-    if timed_out or caller_cancelled:
-        stopped = True
-        if stepping and not finalizing:
-            # A generator step may already be running its own finalizer (natural
-            # exhaustion or an error inside anext); cancelling now would interrupt
-            # that cleanup. Give the step a bounded grace to settle first.
-            grace = asyncio.ensure_future(asyncio.wait({task}, timeout=CLEANUP_GRACE_S))
-            while not grace.done():
-                try:
-                    await asyncio.shield(grace)
-                except asyncio.CancelledError:
-                    caller_cancelled = True
-        # Let an active finalizer finish in its owning task. The shield below
-        # protects that task from repeated caller cancellation as well.
-        if not finalizing and not task.done():
-            task.cancel()
-
-    # Shield cleanup from repeated caller cancellation, but remember every
-    # cancellation independently of how the operation eventually terminates.
-    while not task.done():
         try:
-            await asyncio.shield(task)
+            with CancelScope(shield=True):
+                await asyncio.sleep(0)
         except asyncio.CancelledError:
-            caller_cancelled = caller_cancelled or caller.cancelling() > cancellation_requests
-        except Exception:
-            break
+            pass
+
+
+async def _close(iterator):
+    """Close a stream and return the kind of the failure that this caused, if any."""
     try:
-        result = task.result()
-    except asyncio.CancelledError:
-        if not timed_out:
+        close = getattr(iterator, "aclose", None)
+        if close is not None:
+            await close()
+    except Exception as error:
+        return _failure_kind(error)
+    except BaseExceptionGroup as group:
+        # A task group around a yield wraps the GeneratorExit that aclose() throws in.
+        rest = group.split(GeneratorExit)[1]
+        if isinstance(rest, Exception):
+            return _failure_kind(rest)
+        if rest is not None:
             raise
-    except Exception:
-        result = outcome("upstream_error", "upstream failed")
-    if caller_cancelled:
-        raise asyncio.CancelledError
-    if timed_out:
-        return outcome("timeout", "upstream timed out")
-    return result
+    return None
 
 
 async def call_upstream(upstream, contract, timeout_s, response_schema=None):
