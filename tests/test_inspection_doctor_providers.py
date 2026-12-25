@@ -139,6 +139,7 @@ def test_a_ruff_file_in_the_current_folder_never_runs(tmp_path: Path, monkeypatc
     (tmp_path / "sitecustomize.py").write_text(planted)
     monkeypatch.setenv("PYTHONPATH", ".")
     (tmp_path / "server.py").write_text("import os\n")
+    (tmp_path / "ruff.toml").write_text('lint.select = ["F401"]\n')
     monkeypatch.chdir(tmp_path)
 
     ruff = _bundled_ruff()

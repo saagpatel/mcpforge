@@ -25,7 +25,7 @@ from mcpforge.models import (
     ValidationNotRunResult,
     ValidationResult,
 )
-from mcpforge.sandbox import ruff_command, ruff_env, sandboxed_command
+from mcpforge.sandbox import RUFF_MISSING, ruff_command, ruff_env, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -66,11 +66,11 @@ def check_lint(file_path: Path) -> list[str]:
     except subprocess.TimeoutExpired:
         return ["Lint check timed out after 30 seconds"]
     except OSError:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
+        return [RUFF_MISSING]
     if result.returncode == 0:
         return []
     if "No module named ruff" in result.stderr:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
+        return [RUFF_MISSING]
     try:
         violations = json.loads(result.stdout)
         return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
