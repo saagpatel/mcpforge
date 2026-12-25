@@ -315,6 +315,9 @@ def test_inspect_is_unsure_when_a_lower_decorator_may_rename_the_tool(tmp_path):
         'mcp = FastMCP("x", tools=[ping])\n',
         "getattr(mcp, f'tool')(ping)\n",
         "mcp.\uff54ool(ping)\n",
+        "getattr(mcp, 'to' 'ol')(ping)\n",
+        "getattr(mcp, f't\\x6fol')(ping)\n",
+        "register = mcp.tool\n",
         "mcp.add_tool(ping)\n",
     ],
 )
@@ -322,6 +325,17 @@ def test_inspect_flags_other_ways_to_register(tmp_path, source):
     names, reasons = _inspect_source(tmp_path, f"def ping(): pass\n{source}")
     assert names == []
     assert len(reasons) == 1 and reasons[0].startswith("Line 2:")
+
+
+def test_inspect_lists_a_bare_tool_decorator(tmp_path):
+    source = (
+        "from fastmcp.tools import tool\n"
+        "@tool(name='public')\ndef a(): pass\n"
+        "@tool\ndef b(): pass\n"
+    )
+    names, reasons = _inspect_source(tmp_path, source)
+    assert names == ["b", "public"]
+    assert reasons == ["Line 1: 'tool' could reference a tool registration"]
 
 
 @pytest.mark.parametrize("error", [RecursionError("too deep"), MemoryError("stack")])

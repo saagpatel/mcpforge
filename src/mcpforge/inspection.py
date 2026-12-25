@@ -30,6 +30,7 @@ def _match_names(pattern: str, text: str) -> list[str]:
 
 
 _NAME_ARGUMENTS = ("name", "name_or_fn")
+_REGISTERING = ("tool", "add_tool")
 # What ast.parse raises for source it cannot read. The last two mean too much nesting.
 _UNREADABLE = (SyntaxError, ValueError, RecursionError, MemoryError)
 
@@ -61,6 +62,10 @@ def _name_argument(decorator: ast.expr) -> tuple[str | None, bool]:
     return (name.value, True) if isinstance(name.value, str) else (None, False)
 
 
+def _possible_registration(line: int, word: str) -> str:
+    return f"Line {line}: {word!r} could reference a tool registration"
+
+
 def _uncertain_name(line: int, function: str) -> str:
     return (
         f"Line {line}: the registered name of {function!r} cannot be read from the source, "
@@ -68,17 +73,10 @@ def _uncertain_name(line: int, function: str) -> str:
     )
 
 
-def _decorated_tools(
-    tree: ast.Module,
-) -> tuple[set[str], set[tuple[int, int]], list[str]]:
+def _parsed_tools(tree: ast.Module) -> tuple[set[str], list[str]]:
     names: set[str] = set()
-    issues: list[str] = []
-    exempt_attributes = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            exempt_attributes.append(node)
-        elif isinstance(node, ast.Call) and any(kw.arg == "tools" for kw in node.keywords):
-            issues.append(f"Line {node.lineno}: a 'tools' argument could register tools")
+    issues: list[tuple[int, str]] = []
+    listed: set[ast.AST] = set()
     statements = tree.body.copy()
     while statements:
         node = statements.pop()
@@ -87,24 +85,32 @@ def _decorated_tools(
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for position, decorator in enumerate(node.decorator_list, start=1):
                 target = decorator.func if isinstance(decorator, ast.Call) else decorator
-                if isinstance(target, ast.Attribute) and target.attr == "tool":
-                    name, certain = _name_argument(decorator)
-                    names.add(name or node.name)
-                    exempt_attributes.append(target)
-                    # A decorator below this one runs first and can hand over another function.
-                    replaced = name is None and position < len(node.decorator_list)
-                    if replaced or not certain:
-                        issues.append(_uncertain_name(decorator.lineno, node.name))
+                called = getattr(target, "attr", None) or getattr(target, "id", None)
+                if called != "tool":
+                    continue
+                name, certain = _name_argument(decorator)
+                names.add(name or node.name)
+                listed.add(target)
+                # A decorator below this one runs first and can hand over another function.
+                replaced = name is None and position < len(node.decorator_list)
+                if replaced or not certain:
+                    issues.append((decorator.lineno, _uncertain_name(decorator.lineno, node.name)))
 
-    return (
-        names,
-        {
-            (attr.end_lineno, attr.end_col_offset)
-            for attr in exempt_attributes
-            if attr.end_lineno is not None and attr.end_col_offset is not None
-        },
-        sorted(issues),
-    )
+    line = 1
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", line)
+        if isinstance(node, ast.Call) and any(kw.arg == "tools" for kw in node.keywords):
+            issues.append((line, f"Line {line}: a 'tools' argument could register tools"))
+        stored = isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load)
+        if node in listed or stored:
+            continue
+        # Names and strings as Python reads them: escapes, joined strings and wide letters
+        # are already resolved in the tree.
+        for _, value in ast.iter_fields(node):
+            for item in value if isinstance(value, list) else [value]:
+                if isinstance(item, str) and item in _REGISTERING:
+                    issues.append((line, _possible_registration(line, item)))
+    return names, [text for _, text in sorted(issues)]
 
 
 def _fallback_tools(code: str) -> tuple[set[str], set[tuple[int, int]], list[str]]:
@@ -147,36 +153,32 @@ def _token_issues(code: str, exempt: set[tuple[int, int]]) -> Iterator[str]:
             value = token.string
         else:
             continue
-        if value in ("tool", "add_tool"):
+        if value in _REGISTERING:
             # AST columns count UTF-8 bytes. Token columns count characters.
             if token.type == tokenize.NAME:
                 line, column = token.end
                 if (line, len(token.line[:column].encode("utf-8"))) in exempt:
                     continue
-            yield f"Line {token.start[0]}: {value!r} could reference a tool registration"
+            yield _possible_registration(token.start[0], value)
 
 
 def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
-    file_issue = None
     try:
-        tree = ast.parse(code)
+        names, reasons = _parsed_tools(ast.parse(code))
+        return sorted(names), reasons
     except _UNREADABLE as exc:
         if isinstance(exc, SyntaxError):
             location = f" on line {exc.lineno}" if exc.lineno else ""
             file_issue = f"Syntax error{location}: {exc.msg}"
         else:
             file_issue = f"Python source is nested too deeply to parse: {exc}"
-        names, exempt, reasons = _fallback_tools(code)
-    else:
-        names, exempt, reasons = _decorated_tools(tree)
-
+    # No tree to read: known declarations by pattern, everything else by its spelling.
+    names, exempt, reasons = _fallback_tools(code)
     try:
         reasons.extend(_token_issues(code, exempt))
-    except (tokenize.TokenError, SyntaxError) as exc:
-        file_issue = file_issue or f"Cannot tokenize Python source: {exc}"
-    if file_issue:
-        reasons.insert(0, file_issue)
-    return sorted(names), reasons
+    except (tokenize.TokenError, SyntaxError):
+        pass  # Broken here too; the reason above already says so.
+    return sorted(names), [file_issue, *reasons]
 
 
 def _env_vars_from_text(text: str) -> list[str]:
