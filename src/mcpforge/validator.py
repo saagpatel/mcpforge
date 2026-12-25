@@ -71,12 +71,17 @@ def check_lint(file_path: Path) -> list[str]:
         return []
     if "No module named ruff" in result.stderr:
         return [RUFF_MISSING]
+    raw = result.stdout
     try:
         violations = json.loads(result.stdout)
-        return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
+        found = [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
+        if found:
+            return found
+        raw = ""  # ruff failed without a finding: its answer says nothing
     except (ValueError, KeyError, TypeError):
-        raw = (result.stdout or result.stderr).strip()
-        return [raw or f"ruff exited with status {result.returncode}"]
+        pass
+    message = raw.strip() or result.stderr.strip()
+    return [message or f"ruff exited with status {result.returncode}"]
 
 
 def check_packages(plan: ServerPlan) -> str | None:
