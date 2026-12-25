@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `validate` says so when a test run fails without a failed test, and shows the end of the
   output. A Vitest that fails without a message no longer counts as a success. The MCP
   server's `validate` returns `errors` and `test_output` when validation ran.
+- The command line prints names, paths and messages as they are. Square brackets in them
+  could end it with an error of its own, and control characters reached the terminal.
+  Not covered: Unicode line separators and bidirectional marks are printed unchanged, and
+  Rich's own `Text` objects lose a few control characters (bell, backspace) before the
+  filter sees them. Python's own report of an unexpected error is not covered either.
 
 ## [0.4.1] - 2026-12-25
 
