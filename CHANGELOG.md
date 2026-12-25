@@ -50,9 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
   is a link, also a hard link. They used to read and write through it, which could reach a
   file outside the project.
-- Lint and `doctor` start `ruff` without your `PYTHONPATH`, which could load a `ruff.py`
-  from the current folder. Ruff no longer writes a cache, and `RUFF_*` variables no
-  longer reach it: `RUFF_OUTPUT_FILE` could make lint overwrite a file.
+- Lint and `doctor` start `ruff` without your `PYTHON*` variables and user packages, which
+  could load code from the current folder. Ruff no longer writes a cache, and `RUFF_*`
+  variables no longer reach it: `RUFF_OUTPUT_FILE` could make lint overwrite a file.
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
   is started by its full path, and a step whose sandbox can't start is reported as failed.
 

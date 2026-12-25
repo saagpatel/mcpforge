@@ -48,8 +48,9 @@ def check_lint(file_path: Path) -> list[str]:
     options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
         result = subprocess.run(
-            # An absolute path cannot be read as an option.
-            ruff_command("check", *options, str(file_path.resolve())),
+            # An absolute path cannot be read as an option. A link keeps its own name, which
+            # the project's rules can refer to.
+            ruff_command("check", *options, str(file_path.absolute())),
             env=ruff_env(),
             capture_output=True,
             encoding="utf-8",
@@ -279,6 +280,8 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
 # one from the user's or the system's packages. `python -m pytest` looks in the project folder
 # first, and an editable project can be on the module path as well. So: no current folder, the
 # standard library first for the imports here, then the folder that pytest is installed in.
+# Unlike ruff's, this start is not isolated (-I): the environment, its settings and the user's
+# packages are what the project runs with, and its own code runs in this sandbox anyway.
 _RUN_PYTEST = """\
 import os, sys
 library = os.path.dirname(os.__file__)
