@@ -25,7 +25,13 @@ from mcpforge.models import (
     ValidationNotRunResult,
     ValidationResult,
 )
-from mcpforge.sandbox import RUFF_MISSING, ruff_command, ruff_env, sandboxed_command
+from mcpforge.sandbox import (
+    RUFF_MISSING,
+    ruff_command,
+    ruff_env,
+    ruff_is_missing,
+    sandboxed_command,
+)
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -69,7 +75,7 @@ def check_lint(file_path: Path) -> list[str]:
         return [RUFF_MISSING]
     if result.returncode == 0:
         return []
-    if "No module named ruff" in result.stderr:
+    if ruff_is_missing(result.stderr):
         return [RUFF_MISSING]
     raw = result.stdout
     try:
@@ -291,6 +297,9 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
         return False, "Import check timed out after 30 seconds"
 
 
+NO_PYTEST = "pytest is not installed in the project's environment, so its tests did not run"
+
+
 async def sync_project(output_dir: Path) -> str | None:
     """uv_sync for a project; without a pyproject.toml there is nothing to install."""
     return await uv_sync(output_dir) if _projects(output_dir.resolve()) else None
@@ -347,7 +356,8 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
             output = f"pytest exited with status {proc.returncode}"
         if proc.returncode and output.strip().endswith("No module named pytest"):
             output = (
-                f"pytest is not installed in {environment} itself. Add it to the project's "
+                f"{NO_PYTEST}. pytest is not installed in {environment} itself. "
+                "Add it to the project's "
                 "development dependencies and run `uv sync` in its folder, or install pytest "
                 "into that environment."
             )
@@ -514,7 +524,9 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
-    if not tests_passed and tests_failed == 0:
+    if not tests_run and NO_PYTEST in test_output:
+        errors.append(NO_PYTEST)
+    elif not tests_passed and tests_failed == 0:
         errors.append(NO_FAILED_TEST)
 
     return ValidationResult(

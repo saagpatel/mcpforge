@@ -19,13 +19,14 @@ from click.testing import CliRunner
 from mcpforge import validator
 from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
-from mcpforge.models import NO_FAILED_TEST
 from mcpforge.validator import (
+    NO_PYTEST,
     _matches,
     _python,
     project_environment,
     run_tests,
     uv_sync,
+    validate_server,
 )
 
 TABLE = '[project]\nname = "x"\nversion = "0"\nrequires-python = ">=3.12"\n'
@@ -189,8 +190,7 @@ async def test_a_pytest_from_elsewhere_does_not_stand_in(tmp_path: Path, monkeyp
     assert result["import_ok"] is True
     assert result["valid"] is result["tests_ok"] is False
     assert result["environment"] == str(environment)
-    assert result["errors"] == [NO_FAILED_TEST]
-    assert f"pytest is not installed in {environment}" in result["test_output"]
+    assert result["errors"] == [NO_PYTEST] and "test_output" not in result
 
 
 async def test_both_steps_run_in_the_chosen_environment(tmp_path: Path, monkeypatch) -> None:
@@ -275,7 +275,7 @@ async def test_the_installed_pytest_runs_and_no_other(
 
     assert result["valid"] is False
     assert (result["tests_run"], result["tests_failed"]) == ((1, 1) if installed else (0, 0))
-    assert ("pytest is not installed" in result["test_output"]) is not installed
+    assert (result.get("errors") == [NO_PYTEST]) is not installed
 
 
 def _system_python(prefix: Path) -> Path:
@@ -324,7 +324,11 @@ async def test_a_pytest_the_environment_only_inherits_does_not_count(
     result = await validate(str(project))
 
     assert (result["import_ok"], result["valid"], result["tests_run"]) == (True, False, 0)
-    assert f"pytest is not installed in {environment} itself" in result["test_output"]
+    assert result["errors"] == [NO_PYTEST]
+    assert (
+        f"pytest is not installed in {environment} itself"
+        in (await run_tests(project, environment))[3]
+    )
 
 
 @pytest.mark.parametrize(
@@ -379,7 +383,7 @@ async def test_the_environments_own_pytest_comes_before_the_users(
 
     result = await validate(str(project))
 
-    assert (result["tests_run"], result["tests_failed"]) == (1, 1), result["test_output"]
+    assert (result["tests_run"], result["tests_failed"]) == (1, 1)
 
 
 @pytest.mark.parametrize("active", [True, False])
@@ -474,10 +478,11 @@ async def test_a_python_that_cannot_start_is_reported(project: Path, monkeypatch
         patch("mcpforge.cli.sync_project", return_value=None),
     ):
         result = await validate(str(project))
+        errors = (await validate_server(project)).errors
         output = await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(project)])
         tests = await run_tests(project, Path(sys.prefix))
     assert result["valid"] is False and output.exit_code == 1
-    for text in (result["errors"][-1], output.output.replace("\n", ""), tests[3]):
+    for text in (errors[-1], output.output.replace("\n", ""), tests[3]):
         assert "Could not start" in text and sys.prefix in text
     assert f"Environment: {sys.prefix}" in output.output
 

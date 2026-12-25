@@ -1,10 +1,13 @@
 """Discovery: scan filesystem for mcpforge-generated server directories."""
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from mcpforge.utils import read_optional_json_object
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -16,11 +19,15 @@ class ServerInfo:
     language: str  # "python" or "typescript"
 
 
-def find_servers(root: Path, recursive: bool = False) -> list[ServerInfo]:
+def find_servers(
+    root: Path, recursive: bool = False, skipped: list[str] | None = None
+) -> list[ServerInfo]:
     """Return ServerInfo for each mcpforge server directory under root.
 
     A directory qualifies if it contains config.json with a 'mcpServers' key
-    AND either server.py (Python) or src/server.ts (TypeScript).
+    AND either server.py (Python) or src/server.ts (TypeScript). One that cannot be read is
+    skipped with a warning, which is also added to `skipped`: it can belong to anything, and
+    must not hide the servers.
     """
     pattern = "**/config.json" if recursive else "*/config.json"
     # Also check root itself
@@ -34,12 +41,12 @@ def find_servers(root: Path, recursive: bool = False) -> list[ServerInfo]:
         dir_path = cfg_path.parent
         server_py = dir_path / "server.py"
         server_ts = dir_path / "src" / "server.ts"
-        if not (server_py.is_file() or server_ts.is_file()):
-            continue
-        data = read_optional_json_object(cfg_path, validate_mcp_servers=True)
-        if "mcpServers" not in data:
-            continue
         try:
+            if not (server_py.is_file() or server_ts.is_file()):
+                continue
+            data = read_optional_json_object(cfg_path, validate_mcp_servers=True)
+            if "mcpServers" not in data:
+                continue
             if server_py.is_file():
                 lang = "python"
                 text = server_py.read_text(encoding="utf-8")
@@ -60,6 +67,8 @@ def find_servers(root: Path, recursive: bool = False) -> list[ServerInfo]:
                     language=lang,
                 )
             )
-        except OSError:
-            continue
+        except (OSError, ValueError) as exc:
+            logger.warning("Skipped %s: %s", dir_path, exc)
+            if skipped is not None:
+                skipped.append(f"{dir_path}: {exc}")
     return sorted(results, key=lambda s: s.name)

@@ -17,8 +17,8 @@ README of the release you point the registry at.
    `README.md`. Keep it there.
 2. **`server.json`** (in repo root): both the top-level `version` and
    `packages[0].version` must equal the **exact release version** you are
-   publishing (they must match the PyPI version the registry resolves). Synced
-   to `0.3.3` for this release; re-sync on every future release.
+   publishing (they must match the PyPI version the registry resolves). A
+   test fails when they differ from `pyproject.toml`.
 3. **Release**: cut and publish that version to PyPI as usual (the marker rides
    along in the description). Verify on PyPI before continuing.
 
