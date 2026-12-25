@@ -39,7 +39,7 @@ class FakeRun:
 
     def __init__(
         self,
-        version: str = "mcp-audit, version 3.2.0",
+        version: str = "mcp-audit, version 4.1.0",
         docker_ok: bool = True,
         card: str | None = None,
     ):
@@ -64,7 +64,7 @@ def which(name: str) -> str | None:
 
 
 def test_versions() -> None:
-    assert parse_version("mcp-audit, version 3.2.0") == (3, 2, 0)
+    assert parse_version("mcp-audit, version 4.1.0") == (4, 1, 0)
     assert parse_version("nothing") is None
 
 
@@ -73,7 +73,7 @@ def test_missing_and_old_mcp_audit_say_so_clearly() -> None:
         check_mcp_audit(lambda name: None)
     with pytest.raises(ValueError, match="found 3.0.0"):
         check_mcp_audit(which, FakeRun("mcp-audit, version 3.0.0"))
-    assert check_mcp_audit(which, FakeRun("mcp-audit, version 3.10.1")) == "/bin/mcp-audit"
+    assert check_mcp_audit(which, FakeRun("mcp-audit, version 4.10.1")) == "/bin/mcp-audit"
 
 
 def test_keys_mean_no_run_and_no_process(tmp_path: Path) -> None:
@@ -91,9 +91,9 @@ def test_no_container_app_means_no_card(tmp_path: Path) -> None:
 
 
 def test_old_audit_means_no_card_and_no_trust_call(tmp_path: Path) -> None:
-    run = FakeRun("mcp-audit, version 3.1.0")
+    run = FakeRun("mcp-audit, version 4.0.0")
     outcome = run_watch(tmp_path, plan(), run=run, which=which)
-    assert outcome.status == "no_card" and "3.2.0 or newer" in outcome.message
+    assert outcome.status == "no_card" and "4.1.0 or newer" in outcome.message
     assert all("trust" not in call for call in run.calls)
 
 

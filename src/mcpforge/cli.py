@@ -967,7 +967,7 @@ def contracts_fixtures_command(json_output: bool) -> None:
     is_flag=True,
     default=False,
     help="After generating, save trust-card.json and trust-card.html from a sealed run "
-    "(needs MCPAudit 3.2.0 or newer and a container app). Never blocks generation.",
+    "(needs MCPAudit 4.1.0 or newer and a container app). Never blocks generation.",
 )
 def generate(
     description: str,

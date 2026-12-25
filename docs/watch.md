@@ -12,7 +12,7 @@
 > - A server that needs real keys is not run. The reason is printed.
 > - Python projects only. Remote servers and TypeScript are out of scope.
 > - `--watch` runs the generated server, so it is skipped when you pass `--no-execute`.
-> - It needs MCPAudit **3.2.0 or newer** (`mcp-audit trust local:PATH`) and a running
+> - It needs MCPAudit **4.1.0 or newer** (`mcp-audit trust local:PATH`) and a running
 >   container app (Docker Desktop, colima or OrbStack). If either is missing,
 >   `generate` still finishes, prints one line saying that no card was made, and
 >   exits 0.
@@ -31,4 +31,4 @@ Saved next to the code: `trust-card.json` and `trust-card.html`. An older card i
 folder is removed first, because it would describe code that was just replaced. The
 watch step itself makes no model call and sends your code nowhere.
 
-Install or upgrade MCPAudit: `uv tool install 'mcp-audits>=3.2.0'`.
+Install or upgrade MCPAudit: `uv tool install 'mcp-audits>=4.1.0'`.

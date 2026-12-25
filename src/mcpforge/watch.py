@@ -1,6 +1,6 @@
 """`generate --watch`: save a trust card for the new server, without ever blocking generation.
 
-The card comes from MCPAudit (`mcp-audit trust local:PATH`, 3.2.0 or newer), which copies the
+The card comes from MCPAudit (`mcp-audit trust local:PATH`, 4.1.0 or newer), which copies the
 project into a sealed container with no network and records what it touches. Every problem
 here is reported as one clear line. Generation has already succeeded by the time this runs.
 A clean card is evidence, not proof of safety.
@@ -22,7 +22,7 @@ from typing import Literal
 
 from mcpforge.models import ServerPlan
 
-MIN_MCP_AUDIT = (3, 2, 0)
+MIN_MCP_AUDIT = (4, 1, 0)
 MIN_TEXT = ".".join(map(str, MIN_MCP_AUDIT))
 INSTALL_HINT = f"uv tool install 'mcp-audits>={MIN_TEXT}'"
 CARD_JSON = "trust-card.json"
