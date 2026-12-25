@@ -2,46 +2,21 @@
 
 import json
 import os
-import stat
 from pathlib import Path
 
 from mcpforge.api_client import AnthropicClient
 from mcpforge.prompts import load_prompt
-from mcpforge.utils import strip_code_fences
+from mcpforge.utils import read_file, strip_code_fences
 
 
 def _read(path: Path) -> bytes | None:
-    """Read a file for the model: a regular file in the project, never through a link."""
-    linked = (
-        f"{path} is a link. Update works on real files: put a copy there, "
-        "or run it on the folder the file is really in."
-    )
-    if os.path.islink(path):
-        raise ValueError(linked)
-    flags = [getattr(os, name, 0) for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY")]
     try:
-        descriptor = os.open(path, os.O_RDONLY | sum(flags))
+        content = read_file(path)
     except FileNotFoundError:
         return None
-    except OSError as exc:
-        reason = linked if os.path.islink(path) else f"Cannot read {path}: {exc.strerror}"
-        raise ValueError(reason) from exc
-    try:
-        opened = os.fstat(descriptor)
-        # Windows has no O_NOFOLLOW. So what is there now, links not followed, has to be
-        # the file that was opened.
-        if not os.path.lexists(path) or not os.path.samestat(os.lstat(path), opened):
-            raise ValueError(
-                linked if os.path.islink(path) else f"{path} changed while it was read."
-            )
-        if not stat.S_ISREG(opened.st_mode):
-            raise ValueError(f"{path} is not a regular file.")
-        if not os.access(path, os.W_OK):
-            raise ValueError(f"{path} is write-protected. Make it writable to update it.")
-        with open(descriptor, "rb", closefd=False) as file:
-            return file.read()
-    finally:
-        os.close(descriptor)
+    if not os.access(path, os.W_OK):
+        raise ValueError(f"{path} is write-protected. Make it writable to update it.")
+    return content
 
 
 def read_project(output_dir: Path) -> tuple[bytes, bytes | None]:

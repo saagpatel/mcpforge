@@ -1,10 +1,8 @@
 """Shared utilities for mcpforge."""
 
-import errno
 import json
 import os
 import re
-import secrets
 import stat
 from pathlib import Path
 from typing import Any
@@ -33,34 +31,66 @@ def strip_code_fences(text: str) -> str:
     return text.strip()
 
 
-def replace_file(path: Path, content: str | bytes, like: Path | None = None) -> None:
-    """Put a new file at `path`. A link there is replaced, whenever it appeared, not followed.
+def _open_in_place(path: Path, access: int) -> int:
+    """Open the regular file that is at `path` itself, never one that a link there leads to."""
+    linked = (
+        f"{path} is a link. mcpforge reads and writes real files only: put a copy there, "
+        "or use the folder the file is really in."
+    )
+    if os.path.islink(path):
+        raise ValueError(linked)
+    flags = [getattr(os, name, 0) for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY")]
+    try:
+        descriptor = os.open(path, access | sum(flags))
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        reason = linked if os.path.islink(path) else f"Cannot open {path}: {exc.strerror}"
+        raise ValueError(reason) from exc
+    try:
+        opened = os.fstat(descriptor)
+        # Windows has no O_NOFOLLOW. So what is there now, links not followed, has to be
+        # the file that was opened.
+        if not os.path.lexists(path) or not os.path.samestat(os.lstat(path), opened):
+            changed = f"{path} changed while it was opened."
+            raise ValueError(linked if os.path.islink(path) else changed)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError(f"{path} is not a regular file.")
+        if opened.st_nlink > 1:
+            # A hard link: the same file, perhaps outside the project.
+            raise ValueError(f"{path} is a file with a second name elsewhere. Put a copy there.")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
 
-    It keeps the permissions of the old file, or gets those of `like` if that is given.
-    Raises ValueError if that fails or if the file is write-protected. The old one stays then.
+
+def read_file(path: Path) -> bytes:
+    """Read a regular file, never through a link."""
+    with open(_open_in_place(path, os.O_RDONLY), "rb") as file:
+        return file.read()
+
+
+def write_file(
+    path: Path, content: str | bytes, *, new_mode: int = 0o600, owner_only: bool = False
+) -> None:
+    """Write a regular file in place, so that it keeps its owner, group and permissions.
+
+    Never writes through a link. A file that is not there is created with `new_mode`.
+    With `owner_only`, only its owner can read it before anything is written.
     """
     if isinstance(content, str):
         content = content.replace("\n", os.linesep).encode("utf-8")
-    new = path.with_name(f".{path.name}-{secrets.token_hex(8)}")
     try:
-        old = os.lstat(path).st_mode if os.path.lexists(path) else 0
-        if stat.S_ISREG(old) and not os.access(path, os.W_OK):
-            raise PermissionError(errno.EACCES, "it is write-protected")
-        if like is not None:
-            old = os.lstat(like).st_mode
-        mode = old & 0o777 if stat.S_ISREG(old) else None
-        # O_EXCL: created here and written through its descriptor, so no link can redirect it.
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-        # Never more open than it will be, not even for the moment before fchmod.
-        descriptor = os.open(new, flags, 0o666 if mode is None else mode)
         try:
-            with open(descriptor, "wb") as file:
-                if mode is not None and hasattr(os, "fchmod"):
-                    os.fchmod(descriptor, mode)
-                file.write(content)
-            os.replace(new, path)
-        except BaseException:
-            new.unlink(missing_ok=True)
-            raise
+            descriptor = _open_in_place(path, os.O_WRONLY)
+        except FileNotFoundError:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            descriptor = os.open(path, flags, new_mode)
+        with open(descriptor, "wb") as file:
+            if owner_only and hasattr(os, "fchmod"):
+                os.fchmod(descriptor, 0o600)
+            file.truncate(0)
+            file.write(content)
     except OSError as exc:
         raise ValueError(f"Cannot write {path}: {exc.strerror}") from exc

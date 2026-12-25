@@ -11,7 +11,7 @@ from mcpforge import mcp_server
 from mcpforge.cli import cli
 from mcpforge.models import ServerPlan, ToolDef, ValidationResult
 from mcpforge.updater import read_project
-from mcpforge.utils import replace_file
+from mcpforge.utils import write_file
 
 PLAN = ServerPlan(name="X", description="x", tools=[ToolDef(name="a", description="a", params=[])])
 
@@ -22,8 +22,9 @@ def _protect(monkeypatch, file: Path) -> None:
     monkeypatch.setattr(os, "access", lambda path, mode: Path(path) != file and real(path, mode))
 
 
+@pytest.mark.parametrize("hard", [False, True])
 @pytest.mark.parametrize("command", ["generate", "generate --multi-file", "update"])
-def test_self_heal_stays_in_the_project(tmp_path: Path, command: str) -> None:
+def test_self_heal_stays_in_the_project(tmp_path: Path, command: str, hard: bool) -> None:
     project, outside = tmp_path / "project", tmp_path / "outside"
     outside.write_text("private")
     name, *flags = command.split()
@@ -33,10 +34,11 @@ def test_self_heal_stays_in_the_project(tmp_path: Path, command: str) -> None:
         (project / "server.py").write_text("old")
 
     async def validate(folder: Path, **_: object) -> ValidationResult:
-        if (project / "server.py").read_text() == "fixed":
-            return ValidationResult(syntax_ok=True, import_ok=True)
         (project / "server.py").unlink()
-        (project / "server.py").symlink_to(outside)
+        if hard:
+            os.link(outside, project / "server.py")
+        else:
+            (project / "server.py").symlink_to(outside)
         return ValidationResult(errors=["broken"])
 
     with (
@@ -52,16 +54,18 @@ def test_self_heal_stays_in_the_project(tmp_path: Path, command: str) -> None:
     ):
         result = CliRunner().invoke(cli, [name, *args, *flags, "--yes"])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1
+    expected = "server.pyisafilewithasecondname" if hard else "server.pyisalink"
+    assert expected in "".join(result.output.split())
     assert outside.read_text() == "private"
-    assert (project / "server.py").is_symlink() is False
 
 
 @pytest.mark.parametrize("over_mcp", [False, True])
 @pytest.mark.parametrize("name", ["server.py", "test_server.py"])
 @pytest.mark.parametrize(
     "case",
-    ["link", "dangling link", "pipe", "protected", "link meanwhile", "dangling link meanwhile"]
+    ["link", "dangling link", "hard", "pipe", "protected", "backup link"]
+    + ["link meanwhile", "dangling link meanwhile", "hard meanwhile"]
     + ["edit meanwhile", "line ends meanwhile", "nothing"],
 )
 async def test_update_writes_only_over_what_the_model_saw(
@@ -76,11 +80,12 @@ async def test_update_writes_only_over_what_the_model_saw(
     for file in files:
         file.write_bytes(b"original\r\n")
         file.chmod(0o640)
-        Path(f"{file}.bak").symlink_to(outside)
 
     def change() -> None:
         if case == "protected":
             _protect(monkeypatch, project / name)
+        elif case == "backup link":
+            (project / f"{name}.bak").symlink_to(outside)
         elif case.startswith("edit"):
             (project / name).write_text("my edit")
         elif case.startswith("line ends"):
@@ -89,6 +94,8 @@ async def test_update_writes_only_over_what_the_model_saw(
             (project / name).unlink()
             if case == "pipe":
                 os.mkfifo(project / name)
+            elif case.startswith("hard"):
+                os.link(outside, project / name)
             else:
                 (project / name).symlink_to(tmp_path / "missing" if "dangling" in case else outside)
 
@@ -116,8 +123,9 @@ async def test_update_writes_only_over_what_the_model_saw(
 
     assert outside.read_text() == "made-up text"
     assert "made-up text" not in str(client.mock_calls)
-    assert bool(client.mock_calls) == (case == "nothing" or "meanwhile" in case)
-    if case == "nothing":
+    works = case == "nothing" or (case == "backup link" and over_mcp)  # MCP writes no backups
+    assert bool(client.mock_calls) == (works or "meanwhile" in case)
+    if works:
         assert [file.read_text() for file in files] == ["new", "new"]
         sent = json.loads(client.generate.call_args.kwargs["user_message"])
         assert (sent["server_code"], sent["test_code"]) == ("original\n", "original\n")
@@ -125,70 +133,94 @@ async def test_update_writes_only_over_what_the_model_saw(
         if not over_mcp:
             backups = [Path(f"{file}.bak") for file in files]
             assert [file.read_bytes() for file in backups] == [b"original\r\n"] * 2
-            assert not any(file.is_symlink() for file in backups)
+            assert {file.stat().st_mode & 0o777 for file in backups} == {0o600}
         return
     # Nothing was written: neither the two files nor a backup.
-    assert all(Path(f"{file}.bak").is_symlink() for file in files)
+    assert not any(path.is_file() and not path.is_symlink() for path in project.glob("*.bak"))
     assert next(file for file in files if file.name != name).read_bytes() == b"original\r\n"
-    if case.startswith(("edit", "line ends", "protected")):
+    if case.startswith(("edit", "line ends", "protected", "backup")):
         assert (project / name).read_bytes() in (b"my edit", b"original\r\n", b"original\n")
-    else:
+    elif not case.startswith("hard"):
         assert not (project / name).is_file() or (project / name).is_symlink()
-    assert not list(project.glob(".*"))
     # The terminal breaks lines anywhere in a long path, so compare without any space.
-    expected = f"{name}isalink" if "link" in case else "Nothingwaswritten"
-    if case in ("pipe", "protected"):
+    linked = f"{name}.bak" if case == "backup link" else name
+    expected = f"{linked}isalink" if "link" in case else "Nothingwaswritten"
+    if case.startswith("hard"):
+        expected = f"{name}isafilewithasecondname"
+    elif case in ("pipe", "protected"):
         expected = name + {"pipe": "isnotaregularfile", "protected": "iswrite-protected"}[case]
     assert expected in "".join(message.split())
     if not expected.startswith("Nothing"):
         assert f"my[dev]/{expected}" in "".join(message.split())
 
 
-def test_a_failed_write_keeps_the_old_file_and_leaves_nothing(tmp_path, monkeypatch) -> None:
-    file = tmp_path / "server.py"
-    file.write_text("old")
-    (tmp_path / "folder").mkdir()
-    with pytest.raises(ValueError, match="Cannot write .*folder: "):
-        replace_file(tmp_path / "folder", "new")
-    with patch("os.replace", side_effect=OSError(28, "No space left on device")):
-        with pytest.raises(ValueError, match="Cannot write .*server.py: No space left"):
-            replace_file(file, "new")
-    _protect(monkeypatch, file)
-    with pytest.raises(ValueError, match="write-protected"):
-        replace_file(file, "new")
-    assert file.read_text() == "old"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["folder", "server.py"]
-
-
+@pytest.mark.parametrize("writing", [True, False])
 @pytest.mark.parametrize("flag", [True, False])
-def test_a_link_that_appears_just_before_opening_is_not_read(tmp_path, monkeypatch, flag) -> None:
+def test_a_link_that_appears_just_before_opening_is_not_used(
+    tmp_path, monkeypatch, flag, writing
+) -> None:
     (tmp_path / "outside").write_text("made-up text")
-    (tmp_path / "server.py").symlink_to(tmp_path / "outside")
-    answers = iter([False])  # the first look finds no link yet
-    real = os.path.islink
-    monkeypatch.setattr(os.path, "islink", lambda path: next(answers, None) or real(path))
+    path = tmp_path / "server.py"
+    path.symlink_to(tmp_path / "outside")
+    looks, opened, real_look, real_open = [], [], os.path.islink, os.open
+
+    def look(candidate) -> bool:
+        looks.append(candidate)
+        return len(looks) > 1 and real_look(candidate)  # the first look finds no link yet
+
+    def record(*args) -> int:
+        opened.append("tried")
+        descriptor = real_open(*args)
+        opened.append("open")
+        return descriptor
+
+    monkeypatch.setattr(os.path, "islink", look)
+    monkeypatch.setattr(os, "open", record)
     if not flag:
         monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)  # as on Windows
     with pytest.raises(ValueError, match="server.py is a link"):
-        read_project(tmp_path)
+        write_file(path, "new") if writing else read_project(tmp_path)
+    # With the flag the system refuses; without it the check after opening does.
+    assert opened == (["tried"] if flag else ["tried", "open"])
+    assert (tmp_path / "outside").read_text() == "made-up text"
 
 
-@pytest.mark.parametrize("mode", [0o600, 0o640, 0o664])
-def test_the_new_file_is_never_more_open_than_the_old_one(tmp_path, monkeypatch, mode) -> None:
-    (tmp_path / "server.py").write_text("old")
-    (tmp_path / "server.py").chmod(mode)
-    created, real = [], os.open
+def test_a_file_is_written_in_place(tmp_path) -> None:
+    path = tmp_path / "server.py"
+    path.write_text("a longer old text")
+    path.chmod(0o640)
+    before = path.stat()
+    write_file(path, "new")
+    after = path.stat()
+    # The same file, so owner, group, permissions and access lists stay.
+    assert (after.st_ino, after.st_mode, after.st_gid) == (
+        before.st_ino,
+        before.st_mode,
+        before.st_gid,
+    )
+    assert path.read_text() == "new"
 
-    def record(path, flags, *args, **kwargs) -> int:
-        descriptor = real(path, flags, *args, **kwargs)
-        if flags & os.O_CREAT:
-            created.append(os.fstat(descriptor).st_mode & 0o777)
-        return descriptor
 
-    monkeypatch.setattr(os, "open", record)
-    replace_file(tmp_path / "server.py", "new")
-    replace_file(tmp_path / "server.py.bak", "old", like=tmp_path / "server.py")
-    (tmp_path / "server.py.bak").chmod(0o644)  # as an earlier version left it
-    replace_file(tmp_path / "server.py.bak", "old", like=tmp_path / "server.py")
-    assert len(created) == 3 and all(first & ~mode == 0 for first in created)
-    assert {path.stat().st_mode & 0o777 for path in tmp_path.iterdir()} == {mode}
+def test_backups_and_unexpectedly_new_files_are_for_the_owner_only(tmp_path) -> None:
+    backup = tmp_path / "server.py.bak"
+    backup.write_text("from an earlier version")
+    backup.chmod(0o644)
+    write_file(backup, "old", owner_only=True)
+    write_file(tmp_path / "server.py", "it was gone")
+    assert {path.stat().st_mode & 0o777 for path in tmp_path.iterdir()} == {0o600}
+
+
+@pytest.mark.parametrize("what", ["folder", "pipe", "protected"])
+def test_what_cannot_be_written_is_named(tmp_path, what) -> None:
+    path = tmp_path / "server.py"
+    if what == "folder":
+        path.mkdir()
+    elif what == "pipe":
+        os.mkfifo(path)
+    else:
+        path.write_text("old")
+        path.chmod(0o440)
+        if os.access(path, os.W_OK):
+            pytest.skip("this user may write everywhere")
+    with pytest.raises(ValueError, match="Cannot open .*server.py: "):
+        write_file(path, "new")

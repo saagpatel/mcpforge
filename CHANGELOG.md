@@ -42,10 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
-- Self-heal and `update` replace a project's files and no longer write through links in it.
-  `update` refuses a `server.py` or `test_server.py` that is a link or write-protected.
+- Self-heal and `update` no longer write to a file outside the project through a link in it.
+  They stop if `server.py` or `test_server.py` is a link or has a second name (a hard link).
+  `update` refuses such a file, or a write-protected one, before the model call.
   It stops and writes nothing if one of the two changed while the model was answering.
-  Its `.bak` files get the permissions of the originals.
+  Only you can read its `.bak` files.
 
 ## [0.4.0] - 2026-12-24
 
