@@ -246,6 +246,7 @@ class ValidationResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
     # The part of `errors` that self-heal may send to the model provider.
     repair_errors: list[str] = Field(default_factory=list)
+    environment: str = ""  # where a Python server's import check and tests ran
 
     @property
     def is_valid(self) -> bool:

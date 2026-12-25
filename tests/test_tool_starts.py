@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import shutil
 import subprocess
@@ -16,7 +15,7 @@ import pytest
 from mcpforge import sandbox
 from mcpforge.mcp_server import _validation_passed, validate
 from mcpforge.models import NO_FAILED_TEST
-from mcpforge.validator import _OWN_PYTEST, uv_sync, validate_server
+from mcpforge.validator import uv_sync, validate_server
 
 TABLE = '[project]\nname = "x"\nversion = "0"\nrequires-python = ">=3.12"\n'
 
@@ -48,19 +47,6 @@ async def test_uv_works_on_the_project_that_was_named(project: Path, monkeypatch
 
     assert [path.parent for path in project.parent.rglob("pyvenv.cfg")] == [project / ".venv"]
     assert result.errors[-1] == str(project / ".venv")
-
-    (project / "server.py").write_text("mcp = 1\n")
-    start, launches = asyncio.create_subprocess_exec, []
-
-    async def record(*command: str, **options):
-        launches.append((command, options.get("env") or os.environ))
-        return await start(*command, **options)
-
-    with patch("asyncio.create_subprocess_exec", record):
-        assert (await validate(str(project)))["import_ok"] is True
-    assert len(launches) == 2 and _OWN_PYTEST in launches[1][0]
-    for _, variables in launches:
-        assert not {"UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"} & set(variables)
 
 
 async def test_a_test_launch_that_is_refused_is_reported(project: Path) -> None:

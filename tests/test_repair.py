@@ -1,9 +1,9 @@
 """Self-heal sends the model provider only what a repair needs."""
 
-import asyncio
 import json
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -40,13 +40,16 @@ PRINTED = ("LogPass1", "StderrPass1", "ExitPass1", "HandledPass1")
 
 @pytest.fixture
 def in_this_python(tmp_path):
-    """Run the import check in this Python: no uv, no sandbox, no installation."""
-    start = asyncio.create_subprocess_exec
+    """Run the import check in this Python: no sandbox, no installation, no environment."""
+    start = subprocess.Popen
 
-    async def run(*command, **options):
-        return await start(sys.executable, *command[command.index("python") + 1 :], **options)
+    def run(command, **options):
+        return start([sys.executable, *command[command.index("-c") :]], **options)
 
-    with patch("mcpforge.validator.asyncio.create_subprocess_exec", new=run):
+    with (
+        patch("mcpforge.sandbox.Popen", new=run),
+        patch("mcpforge.validator.project_environment", lambda folder: Path(sys.prefix)),
+    ):
         yield tmp_path
 
 
@@ -81,7 +84,7 @@ async def test_a_failed_import_is_split_for_the_user_and_the_model(in_this_pytho
 )
 async def test_the_report_names_the_exception(in_this_python, code, report):
     (in_this_python / "server.py").write_text(code)
-    ok, stderr = await check_import(in_this_python)
+    ok, stderr = await check_import(in_this_python, Path(sys.prefix))
     _, sent = split_import_report(stderr)
     assert not ok
     assert report in sent + "\n"

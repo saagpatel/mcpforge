@@ -56,7 +56,7 @@ class TestMcpGenerationProtocol:
             if no_execute
             else patch("mcpforge.mcp_server.validate_server_ts", new=validator),
             patch(
-                "asyncio.create_subprocess_exec",
+                "mcpforge.sandbox.Popen",
                 side_effect=AssertionError("Generation must not launch validation subprocesses"),
             ) as mock_exec,
         ):
@@ -139,7 +139,6 @@ class TestMcpServerTools:
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
         (tmp_path / "server.py").write_text("code")
-        (tmp_path / ".venv").mkdir()
         with (
             patch(
                 "mcpforge.mcp_server.validate_server",
@@ -160,9 +159,11 @@ class TestMcpServerTools:
         from mcpforge.mcp_server import validate
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0"\n')
         (tmp_path / "server.py").write_text("code")
         with (
-            patch("asyncio.create_subprocess_exec", new=AsyncMock()) as start,
+            patch("mcpforge.sandbox.Popen", new=AsyncMock()) as start,
             patch("subprocess.run") as run,
         ):
             result = await validate(str(tmp_path))
@@ -354,7 +355,7 @@ class TestMcpServerTools:
                 "mcpforge.mcp_server.generate_tests_ts",
                 new=AsyncMock(return_value="also not valid TypeScript"),
             ),
-            patch("asyncio.create_subprocess_exec") as mock_exec,
+            patch("mcpforge.sandbox.Popen") as mock_exec,
         ):
             result = await generate(
                 "A todo server",

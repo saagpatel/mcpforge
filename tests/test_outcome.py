@@ -16,6 +16,7 @@ from mcpforge.mcp_server import validate
 from mcpforge.models import NO_FAILED_TEST, ValidationResult
 from mcpforge.validator import uv_sync
 from mcpforge.validator_ts import run_tests_ts
+from tests.fake_process import FakeProcess, started
 
 OUTPUT = "ERROR test_server.py - RuntimeError: login failed for [/tools/x], password hunter2"
 
@@ -92,14 +93,13 @@ async def test_a_run_that_fails_without_a_failed_test(
     server = tmp_path / ("src/server.ts" if typescript else "server.py")
     server.parent.mkdir(exist_ok=True)
     server.write_text("mcp = 1\n")
-    (tmp_path / ".venv").mkdir()
     step = "check_types" if typescript else "check_import"
     monkeypatch.setattr(f"mcpforge.{module}.{step}", AsyncMock(return_value=(True, [])))
     monkeypatch.setattr("mcpforge.validator_ts.npm_install", AsyncMock(return_value=None))
-    monkeypatch.setattr("mcpforge.cli.uv_sync", AsyncMock(return_value=None))
-    process = AsyncMock(returncode=status)
-    process.communicate.return_value = (output.encode(), b"")
-    with patch("asyncio.create_subprocess_exec", return_value=process):
+    monkeypatch.setattr("mcpforge.cli.sync_project", AsyncMock(return_value=None))
+    monkeypatch.setattr("mcpforge.validator.project_environment", lambda folder: tmp_path)
+    runs = [FakeProcess(output.encode(), returncode=status) for _ in range(2)]
+    with patch("mcpforge.sandbox.Popen", side_effect=started(*runs)):
         result = await validate(str(tmp_path))
         run = await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(tmp_path)])
     without = "failed" not in output
@@ -109,9 +109,7 @@ async def test_a_run_that_fails_without_a_failed_test(
 
 
 async def test_a_silent_vitest_is_no_success(tmp_path: Path, monkeypatch) -> None:
-    process = AsyncMock(returncode=3)
-    process.communicate.return_value = (b"", b"")
-    with patch("asyncio.create_subprocess_exec", return_value=process):
+    with patch("mcpforge.sandbox.Popen", side_effect=started(FakeProcess(returncode=3))):
         outcome = await run_tests_ts(tmp_path)
     assert outcome == (False, 0, 0, "Vitest exited with status 3")
     assert not ValidationResult(test_output=outcome[3]).tests_ok

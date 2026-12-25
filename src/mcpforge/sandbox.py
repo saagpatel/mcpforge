@@ -5,18 +5,17 @@ run generated code without sandboxing. Controlled by environment:
   MCPFORGE_NO_SANDBOX=1  — disable all sandboxing (for CI or non-macOS)
 """
 
+import asyncio
 import os
+import signal
 import sys
+import tempfile
+import time
+from contextlib import suppress
 from pathlib import Path
+from subprocess import DEVNULL, STDOUT, Popen
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
-
-
-# uv needs a cache it can write to even when it installs nothing. Sandboxed commands get one
-# inside the project, so the sandbox does not have to open the user's own cache, wherever uv
-# keeps it. The project is the working directory of every sandboxed command. Not in .venv:
-# that folder can be a link, or belong to another environment setting.
-UV_RUN = ("uv", "run", "--no-sync", "--cache-dir", ".uv-cache")
 
 
 # macOS seatbelt profile: deny-default, allow only what's needed.
@@ -51,7 +50,7 @@ def _build_seatbelt_profile() -> str:
 """
 
 
-# By full path: another program of this name on PATH would run the step without a sandbox.
+# By full path: the PATH of the sandboxed step begins with the project environment's folder.
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 
 
@@ -69,6 +68,67 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
 
     folder = f"OUTPUT_DIR={output_dir.resolve()}"
     return [_SANDBOX_EXEC, "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
+
+
+def _end(proc: Popen, own_group: bool) -> None:
+    """End a process that has not been waited for yet, and with it what is in its own group.
+
+    Until it has been waited for, its number and its group's cannot belong to anybody else."""
+    with suppress(ProcessLookupError, PermissionError):
+        if own_group and sys.platform != "win32":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+
+
+async def run_command(
+    command: list[str],
+    folder: Path,
+    *,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    own_group: bool = True,
+    merge: bool = False,
+) -> tuple[int, str, str]:
+    """Run a command and return its exit status, standard output and standard error.
+
+    With `merge`, both outputs are in the first. Raises TimeoutError, and OSError if the
+    command cannot start. On a timeout or a cancellation the command is ended, and with
+    `own_group` what is still in its process group. After a normal end nothing is. Output
+    goes to files, because a child that keeps a pipe open would hold up the answer.
+    Without `own_group` the command keeps the user's terminal, for a password prompt."""
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        # Not asyncio's: that can be cancelled during the start, before there is a process to
+        # end, and it waits for the process on its own, so its number may be somebody else's.
+        proc = Popen(
+            command,
+            cwd=folder.resolve(),
+            env=env,
+            stdin=DEVNULL if own_group else None,
+            stdout=output,
+            stderr=STDOUT if merge else errors,
+            start_new_session=own_group,
+        )
+        try:
+            await _wait(proc, timeout)
+        finally:
+            if proc.returncode is None:
+                _end(proc, own_group)
+                with suppress(TimeoutError):
+                    await _wait(proc, 5.0)
+        texts = []
+        for file in (output, errors):
+            file.seek(0)
+            texts.append(file.read().decode(errors="replace"))
+        return proc.returncode, texts[0], texts[1]
+
+
+async def _wait(proc: Popen, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        if time.monotonic() > deadline:
+            raise TimeoutError
+        await asyncio.sleep(0.02)
 
 
 # ruff's module looks for its program below the user's home folder too, if it is nowhere else.
