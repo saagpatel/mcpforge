@@ -12,7 +12,7 @@ from mcpforge.failure import check_tool_names
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
-from mcpforge.models import ValidationNotRunResult
+from mcpforge.models import NO_FAILED_TEST, ValidationNotRunResult
 from mcpforge.openapi import load_spec, parse_openapi
 from mcpforge.planner import extract_plan
 from mcpforge.profiles import (
@@ -27,7 +27,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links
-from mcpforge.validator import uv_sync, validate_server
+from mcpforge.validator import NO_PYTEST, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     check_output_dir,
@@ -44,14 +44,15 @@ from mcpforge.writer import (
 _chosen_env_file = os.environ.get("FASTMCP_ENV_FILE")
 os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
 
-from fastmcp import FastMCP  # noqa: E402
-from fastmcp.exceptions import ToolError  # noqa: E402
-
-# Programs started from here, such as a generated server's tests, keep reading their own. If
-# the variable was set but empty, os.devnull stays: Windows can't hand on an empty variable,
-# and without one they would read the project's .env after all.
-if _chosen_env_file is None:
-    del os.environ["FASTMCP_ENV_FILE"]
+try:
+    from fastmcp import FastMCP
+    from fastmcp.exceptions import ToolError
+finally:
+    # Programs started from here, such as a generated server's tests, keep reading their own. If
+    # the variable was set but empty, os.devnull stays: Windows can't hand on an empty variable,
+    # and without one they would read the project's .env after all.
+    if _chosen_env_file is None:
+        del os.environ["FASTMCP_ENV_FILE"]
 
 mcp = FastMCP(
     "mcpforge",
@@ -230,6 +231,8 @@ async def generate(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     if isinstance(result, TypeScriptWriteOnlyResult):
         response.update(
             generation_completed=True,
@@ -271,6 +274,8 @@ async def update(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     return response
 
 
@@ -303,8 +308,13 @@ async def validate(server_path: str) -> dict:
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
     }
+    # Raw output of programs stays out of here: the caller is usually a model.
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
+    elif NO_FAILED_TEST in result.errors:
+        response["errors"] = [NO_FAILED_TEST]
     return response
 
 

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from mcpforge.models import ValidationNotRunResult, ValidationResult
+from mcpforge.models import NO_FAILED_TEST, ValidationNotRunResult, ValidationResult
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +118,8 @@ async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
         output = stdout.decode(errors="replace")
+        if proc.returncode and not output.strip():
+            output = f"Vitest exited with status {proc.returncode}"
         tests_run, tests_failed_count = _parse_vitest_counts(output)
         return proc.returncode == 0, tests_run, tests_failed_count, output
     except TimeoutError:
@@ -152,6 +154,8 @@ async def validate_server_ts(output_dir: Path, *, skip_execution: bool = False) 
 
     # Step 3: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests_ts(output_dir)
+    if not tests_passed and tests_failed == 0:
+        errors.append(NO_FAILED_TEST)
 
     return ValidationResult(
         syntax_ok=True,

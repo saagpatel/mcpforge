@@ -20,22 +20,20 @@ UV_RUN = ("uv", "run", "--no-sync", "--cache-dir", ".uv-cache")
 
 
 # macOS seatbelt profile: deny-default, allow only what's needed.
-# {output_dir} is replaced at runtime with the actual output directory.
-def _build_seatbelt_profile(output_dir: Path) -> str:
+# The output directory is a parameter, so a quote in its name cannot add rules.
+def _build_seatbelt_profile() -> str:
     """Build a macOS seatbelt profile for sandboxing generated code execution.
 
     Allows file writes to: output dir, temp dirs.
     Denies: network access.
     """
-    resolved_output = str(output_dir.resolve())
-
-    return f"""\
+    return """\
 (version 1)
 (deny default)
 (allow file-read*)
 (allow file-write*
     (literal "/dev/null")
-    (subpath "{resolved_output}")
+    (subpath (param "OUTPUT_DIR"))
     (subpath "/private/var/folders")
     (subpath "/var/folders")
     (subpath "/tmp")
@@ -53,19 +51,24 @@ def _build_seatbelt_profile(output_dir: Path) -> str:
 """
 
 
+# By full path: another program of this name on PATH would run the step without a sandbox.
+_SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+
 def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
-    """Wrap a command with macOS sandbox-exec if available.
+    """Wrap a command with macOS sandbox-exec.
 
     On macOS: prepends sandbox-exec with a deny-default seatbelt profile
     that blocks network access and restricts file writes to output_dir.
+    If sandbox-exec cannot start, the command does not run either.
     On other platforms: returns the command unchanged.
     If MCPFORGE_NO_SANDBOX=1: returns the command unchanged.
     """
     if _SANDBOX_DISABLED or sys.platform != "darwin":
         return cmd
 
-    profile = _build_seatbelt_profile(output_dir)
-    return ["sandbox-exec", "-p", profile, *cmd]
+    folder = f"OUTPUT_DIR={output_dir.resolve()}"
+    return [_SANDBOX_EXEC, "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
 
 
 # ruff's module looks for its program below the user's home folder too, if it is nowhere else.
