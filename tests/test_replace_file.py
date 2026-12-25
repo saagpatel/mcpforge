@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -9,6 +10,8 @@ from click.testing import CliRunner
 from mcpforge import mcp_server
 from mcpforge.cli import cli
 from mcpforge.models import ServerPlan, ToolDef, ValidationResult
+from mcpforge.updater import read_project, update_server
+from mcpforge.utils import replace_file
 
 PLAN = ServerPlan(name="X", description="x", tools=[ToolDef(name="a", description="a", params=[])])
 
@@ -52,14 +55,15 @@ def test_self_heal_stays_in_the_project(tmp_path: Path, command: str) -> None:
 @pytest.mark.parametrize("name", ["server.py", "test_server.py"])
 @pytest.mark.parametrize(
     "case",
-    ["link", "dangling link", "pipe", "link meanwhile", "dangling link meanwhile"]
+    ["link", "dangling link", "pipe", "protected", "link meanwhile", "dangling link meanwhile"]
     + ["edit meanwhile", "line ends meanwhile", "nothing"],
 )
 async def test_update_writes_only_over_what_the_model_saw(
     tmp_path, monkeypatch, name, over_mcp, case
 ) -> None:
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
-    project, client, outside = tmp_path / "project", AsyncMock(), tmp_path / "outside"
+    # Brackets, because the terminal would take them for markup.
+    project, client, outside = tmp_path / "my [dev]", AsyncMock(), tmp_path / "outside"
     project.mkdir()
     outside.write_text("made-up text")
     files = [project / "server.py", project / "test_server.py"]
@@ -69,7 +73,9 @@ async def test_update_writes_only_over_what_the_model_saw(
         Path(f"{file}.bak").symlink_to(outside)
 
     def change() -> None:
-        if case.startswith("edit"):
+        if case == "protected":
+            (project / name).chmod(0o440)
+        elif case.startswith("edit"):
             (project / name).write_text("my edit")
         elif case.startswith("line ends"):
             (project / name).write_bytes(b"original\r\n")
@@ -95,7 +101,7 @@ async def test_update_writes_only_over_what_the_model_saw(
     ):
         if over_mcp:
             called = await asyncio.gather(
-                mcp_server.update("project", "change"), return_exceptions=True
+                mcp_server.update("my [dev]", "change"), return_exceptions=True
             )
             message = str(called[0])
         else:
@@ -116,13 +122,43 @@ async def test_update_writes_only_over_what_the_model_saw(
     # Nothing was written: neither the two files nor a backup.
     assert all(Path(f"{file}.bak").is_symlink() for file in files)
     assert next(file for file in files if file.name != name).read_bytes() == b"original\n"
-    if case.startswith(("edit", "line ends")):
-        assert (project / name).read_bytes() in (b"my edit", b"original\r\n")
+    if case.startswith(("edit", "line ends", "protected")):
+        assert (project / name).read_bytes() in (b"my edit", b"original\r\n", b"original\n")
     else:
         assert not (project / name).is_file() or (project / name).is_symlink()
     assert not list(project.glob(".*"))
     # The terminal breaks lines anywhere in a long path, so compare without any space.
     expected = f"{name}isalink" if "link" in case else "Nothingwaswritten"
-    if case == "pipe":
-        expected = f"{name}isnotaregularfile"
+    if case in ("pipe", "protected"):
+        expected = name + {"pipe": "isnotaregularfile", "protected": "iswrite-protected"}[case]
     assert expected in "".join(message.split())
+    if not expected.startswith("Nothing"):
+        assert f"my[dev]/{expected}" in "".join(message.split())
+
+
+def test_a_failed_write_keeps_the_old_file_and_leaves_nothing(tmp_path: Path) -> None:
+    file = tmp_path / "server.py"
+    file.write_text("old")
+    (tmp_path / "folder").mkdir()
+    with pytest.raises(ValueError, match="Cannot write .*folder: "):
+        replace_file(tmp_path / "folder", "new")
+    with patch("os.replace", side_effect=OSError(28, "No space left on device")):
+        with pytest.raises(ValueError, match="Cannot write .*server.py: No space left"):
+            replace_file(file, "new")
+    file.chmod(0o440)
+    if os.geteuid() != 0:
+        with pytest.raises(ValueError, match="write-protected"):
+            replace_file(file, "new")
+    assert file.read_text() == "old"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["folder", "server.py"]
+
+
+async def test_the_model_sees_plain_line_ends_and_the_backup_the_exact_bytes(tmp_path) -> None:
+    (tmp_path / "server.py").write_bytes(b"a = 1\r\nb = 2\r\n")
+    client = AsyncMock()
+    client.generate.return_value = '{"server_code": "new", "test_code": "new"}'
+    current = read_project(tmp_path)
+    await update_server(tmp_path, "change", client, current)
+    assert current == (b"a = 1\r\nb = 2\r\n", None)
+    sent = json.loads(client.generate.call_args.kwargs["user_message"])
+    assert sent["server_code"] == "a = 1\nb = 2\n"

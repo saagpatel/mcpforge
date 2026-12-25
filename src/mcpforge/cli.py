@@ -9,6 +9,7 @@ from typing import Any
 import click
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -804,10 +805,10 @@ def generate(
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     except FileExistsError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
 
@@ -853,10 +854,10 @@ def demo(output: str, force: bool) -> None:
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     except FileExistsError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
 
@@ -894,10 +895,10 @@ def update(path: str, request: str, model: str, provider: str, yes: bool) -> Non
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
     except FileNotFoundError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
     except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
 
@@ -1117,7 +1118,7 @@ def init(
     try:
         write_server(plan, server_code, test_code, output_path, force=force)
     except FileExistsError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
     console.print(f"[green]✓[/green] Scaffolded [bold]{name}[/bold] at {output_path}")

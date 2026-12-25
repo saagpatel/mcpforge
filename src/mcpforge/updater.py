@@ -16,7 +16,7 @@ def _read(path: Path) -> bytes | None:
         f"{path} is a link. Update works on real files: put a copy there, "
         "or run it on the folder the file is really in."
     )
-    if path.is_symlink():
+    if os.path.islink(path):
         raise ValueError(linked)
     flags = [getattr(os, name, 0) for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY")]
     try:
@@ -24,10 +24,14 @@ def _read(path: Path) -> bytes | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise ValueError(linked if path.is_symlink() else f"Cannot read {path}: {exc}") from exc
+        reason = linked if os.path.islink(path) else f"Cannot read {path}: {exc.strerror}"
+        raise ValueError(reason) from exc
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):
         os.close(descriptor)
         raise ValueError(f"{path} is not a regular file.")
+    if not os.access(path, os.W_OK):
+        os.close(descriptor)
+        raise ValueError(f"{path} is write-protected. Make it writable to update it.")
     with open(descriptor, "rb") as file:
         return file.read()
 
@@ -41,6 +45,7 @@ def read_project(output_dir: Path) -> tuple[bytes, bytes | None]:
 
 
 def _text(data: bytes) -> str:
+    """What the model sees: line ends as Python reads them in text files."""
     return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
 
 

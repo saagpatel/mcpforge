@@ -1,5 +1,6 @@
 """Shared utilities for mcpforge."""
 
+import errno
 import json
 import os
 import re
@@ -33,20 +34,28 @@ def strip_code_fences(text: str) -> str:
 
 
 def replace_file(path: Path, content: str | bytes) -> None:
-    """Put a new file at `path`. A link there is replaced, whenever it appeared, not followed."""
+    """Put a new file at `path`. A link there is replaced, whenever it appeared, not followed.
+
+    Raises ValueError if that fails or if the file is write-protected. The old one stays then.
+    """
     if isinstance(content, str):
         content = content.replace("\n", os.linesep).encode("utf-8")
-    old = os.lstat(path).st_mode if os.path.lexists(path) else 0
     new = path.with_name(f".{path.name}-{secrets.token_hex(8)}")
-    # O_EXCL: created here and written through its descriptor, so no link can redirect it.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    descriptor = os.open(new, flags, 0o666)
     try:
-        with open(descriptor, "wb") as file:
-            file.write(content)
-            if stat.S_ISREG(old) and hasattr(os, "fchmod"):
-                os.fchmod(descriptor, old & 0o777)
-        os.replace(new, path)
-    except BaseException:
-        new.unlink(missing_ok=True)
-        raise
+        old = os.lstat(path).st_mode if os.path.lexists(path) else 0
+        if stat.S_ISREG(old) and not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, "it is write-protected")
+        # O_EXCL: created here and written through its descriptor, so no link can redirect it.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        descriptor = os.open(new, flags, 0o666)
+        try:
+            with open(descriptor, "wb") as file:
+                if stat.S_ISREG(old) and hasattr(os, "fchmod"):
+                    os.fchmod(descriptor, old & 0o777)
+                file.write(content)
+            os.replace(new, path)
+        except BaseException:
+            new.unlink(missing_ok=True)
+            raise
+    except OSError as exc:
+        raise ValueError(f"Cannot write {path}: {exc.strerror}") from exc
