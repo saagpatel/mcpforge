@@ -97,14 +97,6 @@ async def main() -> None:
 
 
 class TestCheckLint:
-    def test_returns_list(self, tmp_path):
-        f = tmp_path / "test.py"
-        f.write_text(VALID_SERVER)
-        completed = subprocess.CompletedProcess(args=["ruff"], returncode=0, stdout="", stderr="")
-        with patch("mcpforge.validator.subprocess.run", return_value=completed):
-            result = check_lint(f)
-        assert isinstance(result, list)
-
     def test_clean_code_returns_empty_list(self, tmp_path):
         f = tmp_path / "test.py"
         f.write_text(VALID_SERVER)
