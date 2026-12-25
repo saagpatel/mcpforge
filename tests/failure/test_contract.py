@@ -1,10 +1,6 @@
 """The vendored Python resolver must stay aligned with the shared contract."""
 
 import asyncio
-import json
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -101,38 +97,3 @@ async def test_runtime_schema_subset_checks_nested_required_items_and_enum():
     )
     assert result["failure"]["kind"] == "malformed"
     assert result["items"] == []
-
-
-@pytest.mark.parametrize("cancel_during_hang", [False, True])
-def test_typescript_external_cancellation(cancel_during_hang):
-    node = shutil.which("node")
-    if node is None:
-        pytest.fail("Node.js 22.6+ is required to test TypeScript cancellation")
-    runtime = Path(__file__).parents[2] / "src" / "mcpforge" / "failure" / "runtime_ts.ts"
-    setup = (
-        "const controller = new AbortController();\n"
-        + ("" if cancel_during_hang else "controller.abort();\n")
-        + "const upstream = { response_schema: { type: 'object' }, script: [{ hang: true }] };\n"
-        + "let recorded;\n"
-        + "const contract = { retryable: true, partial_result_allowed: true };\n"
-        + "const options = { signal: controller.signal,\n"
-        + "  onCancelled: (value) => recorded = value };\n"
-        + "const pending = callUpstream(upstream, contract, 50, options);\n"
-        + ("await Promise.resolve(); controller.abort();\n" if cancel_during_hang else "")
-        + "try { await pending; process.exitCode = 2; }\n"
-        + "catch (error) { if (error.message !== 'cancelled') process.exitCode = 3; }\n"
-        + "process.stdout.write(JSON.stringify(recorded));\n"
-    )
-    source = f"import {{ callUpstream }} from {json.dumps(runtime.as_uri())};\n{setup}"
-    completed = subprocess.run(
-        [node, "--input-type=module", "-e", source],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    assert completed.returncode == 0, completed.stderr
-    outcome = json.loads(completed.stdout)
-    assert outcome["failure"]["kind"] == "cancelled"
-    assert outcome["status"] == "failed"
-    assert outcome["items"] == []

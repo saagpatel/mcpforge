@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -17,7 +15,7 @@ from mcpforge.failure.runtime_py import call_upstream
 from mcpforge.models import ServerPlan, ToolDef
 
 UPSTREAMS_DIR = Path(__file__).with_name("upstreams")
-SERVER_TYPES = ("python-single", "python-multi", "typescript")
+SERVER_TYPES = ("python-single", "python-multi")
 
 
 def load_upstreams() -> list[dict[str, Any]]:
@@ -77,10 +75,7 @@ def run_fixture(
 ) -> dict[str, Any]:
     """Run one upstream fixture for a generated server type.
 
-    Python variants use the exact vendored runtime implementation in-process.
-    TypeScript uses the generated, dependency-free Node fixture runner. The
-    generated directory is required for TypeScript because that runner is part
-    of the server artifact.
+    The generated servers run the exact vendored runtime in-process.
     """
     if server_type not in SERVER_TYPES:
         raise ValueError(f"unsupported server type: {server_type}")
@@ -105,10 +100,7 @@ def run_fixture(
         out = Path(generated_dir)
     try:
         generate_server(plan, out, server_type)
-        if server_type in {"python-single", "python-multi"}:
-            result = _run_generated_python(out, server_type, tool_name, upstream)
-            return normalize_result(result)
-        return _run_generated_typescript(out, upstream)
+        return normalize_result(_run_generated_python(out, server_type, tool_name, upstream))
     finally:
         if temp_context is not None:
             temp_context.cleanup()
@@ -151,37 +143,6 @@ def _run_generated_python(
         return result
     finally:
         sys.path.remove(str(generated_dir))
-
-
-def _run_generated_typescript(generated_dir: Path, upstream: dict[str, Any]) -> dict[str, Any]:
-    node = shutil.which("node")
-    if node is None:
-        raise RuntimeError(
-            "TypeScript fixture checks require Node.js 22.6 or later, but node was not found"
-        )
-    runner = generated_dir / "run_fixture.ts"
-    if not runner.is_file():
-        raise FileNotFoundError(f"generated TypeScript fixture runner not found: {runner}")
-    with tempfile.TemporaryDirectory(prefix="mcpforge-fixture-") as temp_dir:
-        descriptor_path = Path(temp_dir) / "upstream.json"
-        descriptor_path.write_text(json.dumps(upstream), encoding="utf-8")
-        completed = subprocess.run(
-            [node, str(runner), str(descriptor_path)],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-    if completed.returncode:
-        raise RuntimeError(
-            f"TypeScript fixture runner failed ({completed.returncode}): {completed.stderr.strip()}"
-        )
-    try:
-        return normalize_result(json.loads(completed.stdout))
-    except (json.JSONDecodeError, KeyError) as exc:
-        raise RuntimeError(
-            "TypeScript fixture runner did not print a valid outcome envelope"
-        ) from exc
 
 
 def run_all_fixtures(

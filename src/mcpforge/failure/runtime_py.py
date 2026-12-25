@@ -12,8 +12,7 @@ import math
 
 _TRANSIENT = {"timeout", "upstream_error", "cursor_expired", "page_shifted"}
 # How long a stopped stream's in-flight step may settle before it is cancelled, so a
-# generator already running its own finalizer is not interrupted (TypeScript's
-# cleanupTimeoutMs default).
+# generator already running its own finalizer is not interrupted.
 CLEANUP_GRACE_S = 1.0
 
 

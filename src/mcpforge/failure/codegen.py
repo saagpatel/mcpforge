@@ -12,7 +12,7 @@ from typing import Literal
 from mcpforge.contracts import default_contract
 from mcpforge.models import ServerPlan
 
-ServerType = Literal["python-single", "python-multi", "typescript"]
+ServerType = Literal["python-single", "python-multi"]
 
 
 def _contracts(plan: ServerPlan) -> dict[str, dict[str, bool]]:
@@ -174,93 +174,6 @@ def _write_python_multi(plan: ServerPlan, out: Path) -> None:
         )
 
 
-def _write_typescript(plan: ServerPlan, out: Path) -> None:
-    shutil.copyfile(_runtime_path("runtime_ts.ts"), out / "failureRuntime.ts")
-    contracts = _contracts(plan)
-    (out / "server.ts").write_text(
-        "// Generated handler shell; MCP SDK wiring may import these handlers.\n"
-        "import { callOperation, callUpstream, type Operation, type Upstream, "
-        "type FailureContract, type Outcome, type RuntimeOptions } "
-        "from './failureRuntime.ts';\n\n"
-        "export const FAILURE_CONTRACTS = Object.fromEntries([\n"
-        + "\n".join(
-            f"  [{json.dumps(tool.name)}, {json.dumps(contracts[tool.name], sort_keys=True)}],"
-            for tool in plan.tools
-        )
-        + "\n]) as Record<string, FailureContract>;\n"
-        "export type McpToolResult = {\n"
-        "  content: Array<{ type: 'text'; text: string }>;\n"
-        "  structuredContent: Outcome;\n"
-        "  isError: boolean;\n"
-        "};\n\n"
-        "export function mcpToolResult(outcome: Outcome): McpToolResult {\n"
-        "  return {\n"
-        "    content: [{ type: 'text', text: JSON.stringify(outcome) }],\n"
-        "    structuredContent: outcome,\n"
-        "    isError: outcome.status === 'failed',\n"
-        "  };\n"
-        "}\n\n"
-        "const isOperation = (value: Upstream | Operation): value is Operation =>\n"
-        "  typeof value === 'function' || (typeof value === 'object' &&\n"
-        "    Symbol.asyncIterator in value);\n\n"
-        "type ToolHandler = (operation: Upstream | Operation, timeoutMs?: number,\n"
-        "  responseSchema?: Record<string, unknown>, options?: RuntimeOptions) "
-        "=> Promise<Outcome>;\n\n"
-        "export const TOOL_HANDLERS = Object.fromEntries([\n"
-        + "\n".join(
-            f"  [{json.dumps(tool.name)}, (\n"
-            "    operation: Upstream | Operation,\n"
-            "    timeoutMs = 50,\n"
-            "    responseSchema: Record<string, unknown> = {},\n"
-            "    options: RuntimeOptions = {},\n"
-            "  ) => isOperation(operation)\n"
-            "    ? callOperation(operation, "
-            f"FAILURE_CONTRACTS[{json.dumps(tool.name)}] "
-            "as FailureContract, timeoutMs, responseSchema, options)\n"
-            "    : callUpstream(operation as Upstream, "
-            f"FAILURE_CONTRACTS[{json.dumps(tool.name)}] "
-            "as FailureContract, timeoutMs, options)],"
-            for tool in plan.tools
-        )
-        + "\n]) as Record<string, ToolHandler>;\n"
-        "export const MCP_TOOL_HANDLERS = Object.fromEntries([\n"
-        + "\n".join(
-            f"  [{json.dumps(tool.name)}, async (operation: Upstream | Operation, "
-            "timeoutMs = 50, responseSchema: Record<string, unknown> = {}, "
-            "options: RuntimeOptions = {}) => mcpToolResult(await "
-            f"TOOL_HANDLERS[{json.dumps(tool.name)}](operation, timeoutMs, "
-            "responseSchema, options))],"
-            for tool in plan.tools
-        )
-        + "\n]) as Record<string, (operation: Upstream | Operation, timeoutMs?: number, "
-        "responseSchema?: Record<string, unknown>, options?: RuntimeOptions) "
-        "=> Promise<McpToolResult>>;\n",
-        encoding="utf-8",
-    )
-    (out / "run_fixture.ts").write_text(
-        """import { readFile } from 'node:fs/promises';
-import { TOOL_HANDLERS, FAILURE_CONTRACTS } from './server.ts';
-
-const path = process.argv[2];
-if (!path) throw new Error('usage: node run_fixture.ts <descriptor.json>');
-const upstream = JSON.parse(await readFile(path, 'utf8'));
-const toolName = Object.keys(FAILURE_CONTRACTS)[0];
-let cancellationOutcome;
-let result;
-try {
-    result = await TOOL_HANDLERS[toolName](upstream, 50, {}, {
-    onCancelled: (outcome) => { cancellationOutcome = outcome; },
-  });
-} catch (error) {
-  if (!cancellationOutcome) throw error;
-  result = cancellationOutcome;
-}
-process.stdout.write(JSON.stringify(result) + '\\n');
-""",
-        encoding="utf-8",
-    )
-
-
 def _write_readme(plan: ServerPlan, out: Path) -> None:
     from mcpforge.failure.docs import failure_readme_section
 
@@ -272,7 +185,7 @@ def _write_readme(plan: ServerPlan, out: Path) -> None:
 
 def generate_server(plan: ServerPlan, output_dir: str | Path, server_type: ServerType) -> Path:
     """Emit one deterministic failure-aware server shell and its contract manifest."""
-    if server_type not in {"python-single", "python-multi", "typescript"}:
+    if server_type not in {"python-single", "python-multi"}:
         raise ValueError(f"unsupported server type: {server_type}")
     _tool_identifiers(plan)
     out = Path(output_dir)
@@ -283,9 +196,7 @@ def generate_server(plan: ServerPlan, output_dir: str | Path, server_type: Serve
     )
     if server_type == "python-single":
         _write_python_single(plan, out)
-    elif server_type == "python-multi":
-        _write_python_multi(plan, out)
     else:
-        _write_typescript(plan, out)
+        _write_python_multi(plan, out)
     _write_readme(plan, out)
     return out

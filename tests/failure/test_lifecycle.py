@@ -1,10 +1,7 @@
-"""Lifecycle tables exercise cleanup, cancellation and late results in both runtimes."""
+"""Lifecycle tables exercise cleanup, cancellation and late results."""
 
 import asyncio
 import contextvars
-import json
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -137,82 +134,6 @@ async def python_case(mode, call=call_operation):
     )
 
 
-def typescript_case(mode, runtime=None, *, shutdown=False, exceed_budget=False, budget_ms=None):
-    node = shutil.which("node")
-    assert node is not None, "Node.js 22.6+ is required for lifecycle checks"
-    runtime = runtime or ROOT / "src/mcpforge/failure/runtime_ts.ts"
-    harness = ROOT / "tests/failure/lifecycle_cases.ts"
-    probe = "shutdownCase" if shutdown else "lifecycleCase"
-    budget = "undefined" if budget_ms is None else json.dumps(budget_ms)
-    arguments = f", {json.dumps(exceed_budget)}, {budget}" if shutdown else ""
-    program = (
-        f"import {{ callOperation }} from {json.dumps(runtime.as_uri())};\n"
-        f"import {{ {probe} }} from {json.dumps(harness.as_uri())};\n"
-        "const unhandled = [];\n"
-        "process.on('unhandledRejection', (error) => unhandled.push(String(error)));\n"
-        f"const result = await {probe}(callOperation, {json.dumps(mode)}{arguments});\n"
-        "await new Promise((resolve) => setTimeout(resolve, 5));\n"
-        "process.stdout.write(JSON.stringify({ ...result, unhandled }));\n"
-    )
-    completed = subprocess.run(
-        [node, "--unhandled-rejections=strict", "--input-type=module", "-e", program],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-    result = json.loads(completed.stdout)
-    assert result.pop("unhandled") == []
-    return result
-
-
-@pytest.mark.parametrize("generated", (False, True))
-@pytest.mark.parametrize("mode", ("timeout", "cancel", "late_timeout", "late_cancel"))
-@pytest.mark.parametrize("exceed_budget", (False, True))
-def test_typescript_shutdown_order_and_budget(tmp_path, generated, mode, exceed_budget):
-    runtime = None
-    if generated:
-        plan = ServerPlan(
-            name="Shutdown",
-            description="Shutdown probes",
-            tools=[ToolDef(name="probe", description="Probe", params=[])],
-        )
-        generate_server(plan, tmp_path, "typescript")
-        runtime = tmp_path / "failureRuntime.ts"
-    result = typescript_case(
-        mode,
-        runtime,
-        shutdown=True,
-        exceed_budget=exceed_budget,
-        budget_ms=50 if exceed_budget else 500,
-    )
-    assert result["acquired"] == result["closed"] == 1
-    assert result["reads"] == (0 if mode.startswith("late_") else 1)
-    assert result["cleanedAtSettlement"] is not exceed_budget
-    assert result["cleaned"] is True
-    kind = "cancelled" if "cancel" in mode else "timeout"
-    detail = "upstream cancelled" if kind == "cancelled" else "upstream timed out"
-    if exceed_budget:
-        detail += "; cleanup_timed_out"
-    assert result["outcome"] == {
-        "status": "failed",
-        "failure": {
-            "kind": kind,
-            "retryable": kind == "timeout",
-            "partial_result": False,
-            "detail": detail,
-        },
-        "items": [],
-    }
-
-
-def test_typescript_default_cleanup_budget_is_bounded():
-    result = typescript_case("timeout", shutdown=True, exceed_budget=True)
-    assert result["cleanedAtSettlement"] is False
-    assert result["outcome"]["failure"]["detail"] == "upstream timed out; cleanup_timed_out"
-
-
 def assert_lifecycle(mode, result):
     no_stream = mode.startswith(("late_value", "late_reject"))
     assert result["acquired"] == result["closed"] == (0 if no_stream else 1)
@@ -293,17 +214,7 @@ def test_python_malformed_generator_closes_in_own_context(tmp_path, server_type)
     }
 
 
-@pytest.mark.parametrize("mode", CASES)
-def test_typescript_lifecycle_table(mode):
-    assert_lifecycle(mode, typescript_case(mode))
-
-
-@pytest.mark.parametrize("mode", CASES)
-def test_lifecycle_outcomes_match_between_runtimes(mode):
-    assert typescript_case(mode) == asyncio.run(python_case(mode))
-
-
-@pytest.mark.parametrize("server_type", ("python-single", "python-multi", "typescript"))
+@pytest.mark.parametrize("server_type", ("python-single", "python-multi"))
 def test_codegen_vends_canonical_runtime(tmp_path, server_type):
     plan = ServerPlan(
         name="Lifecycle",
@@ -312,22 +223,14 @@ def test_codegen_vends_canonical_runtime(tmp_path, server_type):
     )
     generate_server(plan, tmp_path, server_type)
     runtime = ROOT / "src/mcpforge/failure"
-    if server_type == "typescript":
-        vendored = tmp_path / "failureRuntime.ts"
-        assert vendored.read_bytes() == (runtime / "runtime_ts.ts").read_bytes()
-        for mode in ("late_factory_timeout", "late_factory_cancel_cleanup_error"):
-            assert_lifecycle(mode, typescript_case(mode, vendored))
+    source = tmp_path / ("server.py" if server_type == "python-single" else "failure_runtime.py")
+    canonical = (runtime / "runtime_py.py").read_text()
+    if server_type == "python-single":
+        assert source.read_text().startswith(canonical.rstrip())
     else:
-        source = tmp_path / (
-            "server.py" if server_type == "python-single" else "failure_runtime.py"
-        )
-        canonical = (runtime / "runtime_py.py").read_text()
-        if server_type == "python-single":
-            assert source.read_text().startswith(canonical.rstrip())
-        else:
-            assert source.read_text() == canonical
-        namespace = {"__name__": "lifecycle_probe"}
-        # Exercise the embedded/copied runtime without starting an MCP service.
-        exec(compile(source.read_text(), str(source), "exec"), namespace)
-        mode = "cancel_cleanup_error"
-        assert_lifecycle(mode, asyncio.run(python_case(mode, namespace["call_operation"])))
+        assert source.read_text() == canonical
+    namespace = {"__name__": "lifecycle_probe"}
+    # Exercise the embedded/copied runtime without starting an MCP service.
+    exec(compile(source.read_text(), str(source), "exec"), namespace)
+    mode = "cancel_cleanup_error"
+    assert_lifecycle(mode, asyncio.run(python_case(mode, namespace["call_operation"])))
