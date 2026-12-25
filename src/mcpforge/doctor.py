@@ -12,7 +12,7 @@ from typing import Any
 
 from mcpforge.api_client import DEFAULT_MODEL
 from mcpforge.providers import DEFAULT_PROVIDER, list_provider_capabilities
-from mcpforge.sandbox import ruff_env
+from mcpforge.sandbox import ruff_command, ruff_env
 
 
 def _command_version(command: str, *args: str, env: dict[str, str] | None = None) -> dict[str, Any]:
@@ -43,9 +43,9 @@ def _command_version(command: str, *args: str, env: dict[str, str] | None = None
 def _bundled_ruff() -> dict[str, Any]:
     """Check ruff the way validation runs it: from mcpforge's own environment, not PATH.
 
-    -P and ruff_env keep a ruff.py in the current folder from running instead.
+    A ruff.py in the current folder does not run instead.
     """
-    result = _command_version(sys.executable, "-P", "-m", "ruff", "--version", env=ruff_env())
+    result = _command_version(*ruff_command("--version"), env=ruff_env())
     return {**result, "name": "ruff"}
 
 

@@ -13,13 +13,12 @@ import logging
 import os
 import re
 import subprocess
-import sys
 import tomllib
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import UV_RUN, ruff_env, sandboxed_command, uv_env
+from mcpforge.sandbox import UV_RUN, ruff_command, ruff_env, sandboxed_command, uv_env
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -45,11 +44,9 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
     try:
-        # -P and ruff_env: a ruff.py in the current folder must not run instead of ruff.
         # --no-cache: the project's settings could put ruff's cache anywhere.
-        ruff = [sys.executable, "-P", "-m", "ruff", "check", "--no-cache", "--output-format=json"]
         result = subprocess.run(
-            [*ruff, str(file_path)],
+            ruff_command("check", "--no-cache", "--output-format=json", str(file_path)),
             env=ruff_env(),
             capture_output=True,
             text=True,
@@ -102,11 +99,17 @@ def _tables(folder: Path) -> tuple[bool, dict]:
 
 
 def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
-    if not pattern:
-        return not parts
-    if pattern[0] == "**":
-        return any(_matches(parts[i:], pattern[1:]) for i in range(len(parts) + 1))
-    return bool(parts) and fnmatchcase(parts[0], pattern[0]) and _matches(parts[1:], pattern[1:])
+    """Glob match by path part, where ** stands for any number of parts, also none."""
+    # row[n]: do the first n parts of the pattern match the path read so far?
+    row = [True]
+    for glob in pattern:
+        row.append(row[-1] and glob == "**")
+    for part in parts:
+        new = [False]
+        for n, glob in enumerate(pattern):
+            new.append(new[n] or row[n + 1] if glob == "**" else row[n] and fnmatchcase(part, glob))
+        row = new
+    return row[-1]
 
 
 def _project_root(folder: Path) -> Path | None:
@@ -136,7 +139,9 @@ def project_environment(output_dir: Path) -> Path | None:
 
     Starts nothing. Raises ValueError with the reason when a pyproject.toml is unreadable."""
     folder = output_dir.resolve()
-    root = _project_root(folder)
+    # The spellings that uv takes for true.
+    no_project = os.environ.get("UV_NO_PROJECT", "").lower() in {"1", "t", "true", "y", "yes", "on"}
+    root = None if no_project else _project_root(folder)
     if root is not None:
         found = [root / (os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv")]
     elif active := os.environ.get("VIRTUAL_ENV"):
@@ -163,7 +168,7 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
             "uv",
             "sync",
             cwd=output_dir.resolve(),
-            env=uv_env(),
+            env=uv_env(sync=True),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )

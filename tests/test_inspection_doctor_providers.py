@@ -22,6 +22,7 @@ from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
 from mcpforge.profiles import apply_generation_profiles
 from mcpforge.providers import create_provider_client, provider_capabilities
+from mcpforge.sandbox import ruff_command
 from mcpforge.validator import check_lint
 from mcpforge.writer import write_server
 
@@ -118,7 +119,7 @@ def test_doctor_needs_no_ruff_or_pytest_on_path(tmp_path: Path) -> None:
         return name if name in {"uv", sys.executable} else None
 
     def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        assert command[0] == "uv" or command[1:] == ["-P", "-m", "ruff", "--version"]
+        assert command[0] == "uv" or command == ruff_command("--version")
         return subprocess.CompletedProcess(command, 0, stdout="1.0", stderr="")
 
     with (

@@ -21,8 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The MCP server's `validate` tool finds the environment of a uv workspace member and one
   set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
-- Python validation checks the folder you name, also when `UV_PROJECT` or `UV_WORKING_DIR`
-  points to another one.
+- Python validation checks the folder you name with its own environment, also when a uv
+  setting such as `UV_PROJECT`, `UV_WORKING_DIR` or `UV_ISOLATED` says otherwise.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 
 ## [0.4.0] - 2026-12-24

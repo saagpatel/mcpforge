@@ -66,17 +66,41 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     return ["sandbox-exec", "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
 
 
-def uv_env() -> dict[str, str]:
-    """The environment for uv, without the settings that point it at another project."""
-    return {k: v for k, v in os.environ.items() if k not in {"UV_PROJECT", "UV_WORKING_DIR"}}
+# Settings that point uv at another project, or `uv run` at something else than the project's
+# environment. UV_NO_PROJECT and UV_PROJECT_ENVIRONMENT stay: project_environment follows them.
+_OTHER_PROJECT = {"UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"}
+_OTHER_ENVIRONMENT = {
+    "UV_ISOLATED",
+    "UV_PYTHON",
+    "UV_PYTHON_PREFERENCE",
+    "UV_MANAGED_PYTHON",
+    "UV_NO_MANAGED_PYTHON",
+}
+
+
+def uv_env(*, sync: bool = False) -> dict[str, str]:
+    """The environment for validation's uv calls. `uv sync` keeps the user's choice of Python."""
+    removed = _OTHER_PROJECT if sync else _OTHER_PROJECT | _OTHER_ENVIRONMENT
+    return {name: value for name, value in os.environ.items() if name not in removed}
+
+
+_RUN_RUFF = (
+    "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+    "runpy.run_module('ruff', run_name='__main__', alter_sys=True)"
+)
+
+
+def ruff_command(*args: str) -> list[str]:
+    """Start the ruff installed with mcpforge; use it with ruff_env().
+
+    A ruff.py or sitecustomize.py in the current folder stays out: -P and no PYTHONPATH. The
+    folder mcpforge was imported from is passed on its own, for `pip install --target`."""
+    own_folder = str(Path(__file__).resolve().parent.parent)
+    return [sys.executable, "-P", "-c", _RUN_RUFF, own_folder, *args]
 
 
 def ruff_env() -> dict[str, str]:
-    """The environment for `python -P -m ruff`: PYTHONPATH names mcpforge's own folder only.
-
-    Modules from the current folder, which PYTHONPATH can name, stay out. Our own folder
-    has to be there for `pip install --target`."""
-    return {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
+    return {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
 
 
 def is_sandbox_enabled() -> bool:
