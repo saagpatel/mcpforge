@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,16 +53,41 @@ def test_package_templates_and_examples_are_covered() -> None:
     assert "src/mcpforge/pagination/examples_gen.py" in covered
 
 
-def test_every_python_example_declares_the_limit() -> None:
-    projects = [
-        path
-        for path in (ROOT / "examples").rglob("pyproject.toml")
-        if not SKIP_PARTS.intersection(path.relative_to(ROOT).parts)
-        and "fastmcp" in path.read_text(encoding="utf-8")
+def _without_the_limit(manifests: list[Path]) -> list[str]:
+    """The manifests whose own dependency list lacks the exact FastMCP requirement."""
+    return [
+        path.as_posix()
+        for path in manifests
+        if REQUIRED
+        not in tomllib.loads(path.read_text(encoding="utf-8"))
+        .get("project", {})
+        .get("dependencies", [])
     ]
-    assert len(projects) >= 10
-    missing = [p.relative_to(ROOT).as_posix() for p in projects if REQUIRED not in p.read_text()]
-    assert not missing, f"examples without {REQUIRED!r}: {missing}"
+
+
+def test_every_python_example_declares_the_limit() -> None:
+    manifests = [
+        path
+        for path in sorted((ROOT / "examples").rglob("pyproject.toml"))
+        if not SKIP_PARTS.intersection(path.relative_to(ROOT).parts)
+    ]
+    assert manifests, "expected bundled Python examples"
+    assert _without_the_limit(manifests) == []
+
+
+def test_an_example_that_drops_the_dependency_is_found(tmp_path: Path) -> None:
+    manifest = tmp_path / "pyproject.toml"
+    for dependencies, missing in (
+        ([REQUIRED], False),
+        (["httpx", REQUIRED], False),
+        ([], True),
+        (["httpx"], True),
+        (["fastmcp"], True),
+        (["fastmcp>=3.4.10"], True),
+    ):
+        text = f'[project]\nname = "x"\nversion = "0"\ndependencies = {dependencies!r}\n'
+        manifest.write_text(text + "# fastmcp in a comment does not count\n", encoding="utf-8")
+        assert bool(_without_the_limit([manifest])) is missing, dependencies
 
 
 def test_every_template_that_names_fastmcp_as_a_dependency_has_the_limit() -> None:
