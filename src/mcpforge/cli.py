@@ -9,6 +9,7 @@ from typing import Any
 import click
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -125,11 +126,11 @@ def _display_results(
 ) -> None:
     """Display final validation results as a Rich panel."""
     if isinstance(result, ValidationNotRunResult):
-        details = "\n".join(result.errors)
+        details = escape("\n".join(result.errors))
         console.print(
             Panel(
                 f"Status: [red]INVALID[/red]; validation not run\n"
-                f"Output: {output_path}\n"
+                f"Output: {escape(str(output_path))}\n"
                 f"Tests: not run\n\n{details}",
                 title="mcpforge result",
             )
@@ -139,7 +140,7 @@ def _display_results(
         console.print(
             Panel(
                 f"Status: [green]GENERATED[/green]; validation not run\n"
-                f"Output: {output_path}\n"
+                f"Output: {escape(str(output_path))}\n"
                 "TypeScript type check: not run\n"
                 "Generated tests: not run",
                 title="mcpforge result",
@@ -155,7 +156,7 @@ def _display_results(
     )
     lines = [
         f"Status: {status}",
-        f"Output: {output_path}",
+        f"Output: {escape(str(output_path))}",
         f"Syntax: {'✓' if result.syntax_ok else '✗'}",
         f"Lint: {'✓' if not result.lint_errors else f'✗ ({len(result.lint_errors)} errors)'}",
         f"Import: {'✓' if result.import_ok else '✗'}",
@@ -167,7 +168,7 @@ def _display_results(
         lines.append("")
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
-            lines.append(f"  {err}")
+            lines.append(f"  {escape(err)}")
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -283,7 +284,7 @@ async def _run_generate(
         # Stage 3: Write files
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server_ts(plan, server_code, test_code, output_path, force=force)
-        console.print(f"[dim]Written to {output_path}[/dim]")
+        console.print(f"[dim]Written to {escape(str(output_path))}[/dim]")
 
         # Stage 4: Validate only when execution is allowed (no self-heal for TS).
         if no_execute:
@@ -314,7 +315,7 @@ async def _run_generate(
 
             output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
             write_server_multi(plan, files, test_code, output_path, force=force)
-            console.print(f"[dim]Written to {output_path} ({len(files)} files)[/dim]")
+            console.print(f"[dim]Written to {escape(str(output_path))} ({len(files)} files)[/dim]")
 
             # Plan-to-code conformance check
             main_code = files.get("server.py", "")
@@ -396,7 +397,7 @@ async def _run_generate(
         # Stage 3: Write files
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server(plan, server_code, test_code, output_path, force=force)
-        console.print(f"[dim]Written to {output_path}[/dim]")
+        console.print(f"[dim]Written to {escape(str(output_path))}[/dim]")
 
         # Plan-to-code conformance check
         conformance_warnings = check_plan_conformance(server_code, plan)
@@ -481,7 +482,7 @@ async def _run_update(
 
     (output_dir / "server.py").write_text(server_code, encoding="utf-8")
     (output_dir / "test_server.py").write_text(test_code, encoding="utf-8")
-    console.print(f"[dim]Updated {output_dir / 'server.py'}[/dim]")
+    console.print(f"[dim]Updated {escape(str(output_dir / 'server.py'))}[/dim]")
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Installing dependencies (uv sync)...", total=None)
@@ -534,7 +535,8 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
                 }
             )
         else:
-            console.print(f"[red]Error:[/red] No server.py or src/server.ts found in {output_dir}")
+            missing = f"No server.py or src/server.ts found in {output_dir}"
+            console.print(f"[red]Error:[/red] {escape(missing)}")
         raise SystemExit(1)
 
     if json_output:
@@ -567,7 +569,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         progress.remove_task(task)
 
     if isinstance(result, ValidationNotRunResult):
-        console.print(f"[red]Validation not run:[/red] {result.errors[0]}")
+        console.print(f"[red]Validation not run:[/red] {escape(result.errors[0])}")
         raise SystemExit(1)
 
     table = Table(title="Validation Results")
@@ -591,7 +593,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if result.errors:
         for err in result.errors:
-            console.print(f"  [yellow]{err}[/yellow]")
+            console.print(f"  [yellow]{escape(err)}[/yellow]")
 
     if not _validation_passed(result):
         raise SystemExit(1)
@@ -1127,5 +1129,5 @@ def init(
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 
-    console.print(f"[green]✓[/green] Scaffolded [bold]{name}[/bold] at {output_path}")
-    console.print(f"[dim]cd {output_path} && uv sync && uv run pytest[/dim]")
+    console.print(f"[green]✓[/green] Scaffolded [bold]{name}[/bold] at {escape(str(output_path))}")
+    console.print(f"[dim]cd {escape(str(output_path))} && uv sync && uv run pytest[/dim]")

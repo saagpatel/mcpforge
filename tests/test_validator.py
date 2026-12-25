@@ -2,7 +2,7 @@
 
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -19,6 +19,7 @@ from mcpforge.validator import (
     uv_sync,
     validate_server,
 )
+from tests.fake_process import FakeProcess, end_fake, started
 
 # Module-level test code constants
 VALID_SERVER = 'from fastmcp import FastMCP\n\nmcp = FastMCP("Test")\n'
@@ -32,6 +33,7 @@ PYTHON = str(_python(ENVIRONMENT))
 @pytest.fixture(autouse=True)
 def _environment_is_installed(monkeypatch) -> None:
     monkeypatch.setattr("mcpforge.validator.project_environment", lambda folder: ENVIRONMENT)
+    monkeypatch.setattr("mcpforge.sandbox._end", end_fake)
 
 
 def make_plan(external_packages: list[str] | None = None) -> ServerPlan:
@@ -41,28 +43,6 @@ def make_plan(external_packages: list[str] | None = None) -> ServerPlan:
         tools=[],
         external_packages=external_packages or [],
     )
-
-
-class FakeProcess:
-    def __init__(
-        self,
-        *,
-        returncode: int = 0,
-        stdout: bytes = b"",
-        stderr: bytes = b"",
-        timeout: bool = False,
-    ):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
-        self.timeout = timeout
-        self.kill = MagicMock()
-        self.wait = AsyncMock()
-
-    async def communicate(self):
-        if self.timeout:
-            raise TimeoutError()
-        return self.stdout, self.stderr
 
 
 class TestCheckSyntax:
@@ -256,10 +236,8 @@ class TestUvSync:
         mock_exec.assert_not_called()
 
     async def test_calls_uv_sync_in_output_dir(self, tmp_path):
-        proc = AsyncMock()
-        proc.communicate = AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
+        proc = FakeProcess()
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
             await uv_sync(tmp_path)
         mock_exec.assert_called_once()
         args = mock_exec.call_args.args
@@ -269,21 +247,20 @@ class TestUvSync:
 
     async def test_timeout_kills_process(self, tmp_path):
         proc = FakeProcess(timeout=True)
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             result = await uv_sync(tmp_path)
         assert result == "Dependency installation timed out after 120 seconds"
         proc.kill.assert_called_once()
-        proc.wait.assert_called_once()
 
     async def test_does_not_raise_on_failure(self, tmp_path):
         proc = FakeProcess(returncode=1, stderr=b"dependency solver failed")
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             result = await uv_sync(tmp_path)
         assert result == "Dependency installation failed: dependency solver failed"
 
     async def test_returns_none_on_success(self, tmp_path):
         proc = FakeProcess(returncode=0, stdout=b"ok", stderr=b"")
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             result = await uv_sync(tmp_path)
         assert result is None
 
@@ -300,7 +277,7 @@ class TestUvSync:
 class TestCheckImport:
     async def test_subprocess_success_returns_true(self, tmp_path):
         proc = FakeProcess(returncode=0)
-        with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
             ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is True
@@ -310,7 +287,7 @@ class TestCheckImport:
 
     async def test_subprocess_failure_returns_stderr(self, tmp_path):
         proc = FakeProcess(returncode=1, stderr=b"ModuleNotFoundError: fastmcp")
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is False
@@ -318,26 +295,25 @@ class TestCheckImport:
 
     async def test_timeout_kills_process_and_returns_message(self, tmp_path):
         proc = FakeProcess(timeout=True)
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is False
         assert error == "Import check timed out after 30 seconds"
         proc.kill.assert_called_once()
-        proc.wait.assert_called_once()
 
 
 class TestRunTests:
     async def test_parses_colorized_summary_and_preserves_output(self, tmp_path):
         output = b"\x1b[32m=== \x1b[1m1 passed\x1b[0m\x1b[32m in 0.01s ===\x1b[0m\n"
         proc = FakeProcess(returncode=0, stdout=output)
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             assert await run_tests(tmp_path, ENVIRONMENT) == (True, 1, 0, output.decode())
 
     async def test_parses_passed_and_failed_counts(self, tmp_path):
         output = b"test_a PASSED\ntest_b FAILED\n=== 3 passed, 2 failed in 0.04s ==="
         proc = FakeProcess(returncode=1, stdout=output)
-        with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
             passed, tests_run, tests_failed, test_output = await run_tests(tmp_path, ENVIRONMENT)
 
         assert passed is False
@@ -350,7 +326,7 @@ class TestRunTests:
 
     async def test_timeout_kills_process_and_returns_message(self, tmp_path):
         proc = FakeProcess(timeout=True)
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             passed, tests_run, tests_failed, output = await run_tests(tmp_path, ENVIRONMENT)
 
         assert passed is False
@@ -358,7 +334,6 @@ class TestRunTests:
         assert tests_failed == 0
         assert output == "Tests timed out after 120 seconds"
         proc.kill.assert_called_once()
-        proc.wait.assert_called_once()
 
 
 class TestValidateServer:
@@ -689,7 +664,7 @@ async def test_validate_failed_pytest_verdict(tmp_path, monkeypatch, output, exp
     with (
         patch("mcpforge.validator.check_lint", return_value=[]),
         patch("mcpforge.validator.check_import", return_value=(True, "")),
-        patch("asyncio.create_subprocess_exec", return_value=proc),
+        patch("asyncio.create_subprocess_exec", side_effect=started(proc)),
     ):
         result = await validate(str(tmp_path))
 

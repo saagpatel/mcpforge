@@ -5,10 +5,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import yaml
 from click.testing import CliRunner
+from rich.console import Console
 
 from mcpforge import DEFAULT_MODEL, __version__
-from mcpforge.cli import cli
-from mcpforge.models import ServerPlan, ToolDef, ValidationResult
+from mcpforge.cli import _display_results, cli
+from mcpforge.models import ServerPlan, ToolDef, ValidationNotRunResult, ValidationResult
 
 
 def _mock_plan() -> ServerPlan:
@@ -468,3 +469,25 @@ class TestInit:
         assert result.exit_code == 0
         # 'init' command should be listed
         assert "init" in result.output
+
+
+def test_brackets_in_names_and_messages_are_shown(tmp_path) -> None:
+    folder = tmp_path / "my[dev]server"
+    folder.mkdir()
+    (folder / "server.py").touch()
+    result = ValidationResult(errors=[f"cannot read {folder}"], environment=str(folder))
+    for outcome in (result, ValidationNotRunResult(errors=[f"nothing in {folder}"])):
+        console = Console(width=500, record=True)
+        with (
+            patch("mcpforge.cli.console", console),
+            patch("mcpforge.cli.uv_sync", new=AsyncMock(return_value=None)),
+            patch("mcpforge.cli.validate_server", new=AsyncMock(return_value=outcome)),
+        ):
+            _display_results(_mock_plan(), outcome, folder, False)
+            assert console.export_text().count(str(folder)) == 2
+            CliRunner().invoke(cli, ["validate", str(folder)])
+            shown = console.export_text()
+            assert outcome.errors[0] in shown
+            assert (f"Environment: {folder}" in shown) == (outcome is result)
+            CliRunner().invoke(cli, ["init", "x", "--output", str(folder), "--force"])
+            assert console.export_text().count(str(folder)) == 2

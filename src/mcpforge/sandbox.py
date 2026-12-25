@@ -5,8 +5,12 @@ run generated code without sandboxing. Controlled by environment:
   MCPFORGE_NO_SANDBOX=1  — disable all sandboxing (for CI or non-macOS)
 """
 
+import asyncio
 import os
+import signal
 import sys
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
@@ -62,6 +66,54 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
 
     folder = f"OUTPUT_DIR={output_dir.resolve()}"
     return [_SANDBOX_EXEC, "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
+
+
+def _end(proc: asyncio.subprocess.Process, own_group: bool) -> None:
+    """End a process; with its own group, also everything it started and left in the group."""
+    with suppress(ProcessLookupError, PermissionError):
+        if own_group and sys.platform != "win32":
+            os.killpg(proc.pid, signal.SIGKILL)
+        elif proc.returncode is None:
+            proc.kill()
+
+
+async def run_command(
+    command: list[str],
+    folder: Path,
+    *,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    own_group: bool = True,
+    merge: bool = False,
+) -> tuple[int, str, str]:
+    """Run a command and return its exit status, standard output and standard error.
+
+    With `merge`, both outputs are in the first. Raises TimeoutError, and OSError if the
+    command cannot start. However this ends, also by cancellation, the command is ended, and
+    with `own_group` what it started as well. Output goes to files, because a child that
+    keeps a pipe open would hold up the answer.
+    Without `own_group` the command keeps the user's terminal, for a password prompt."""
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        proc = await asyncio.create_subprocess_exec(
+            *command,
+            cwd=folder.resolve(),
+            env=env,
+            stdin=asyncio.subprocess.DEVNULL if own_group else None,
+            stdout=output,
+            stderr=asyncio.subprocess.STDOUT if merge else errors,
+            start_new_session=own_group,
+        )
+        try:
+            status = await asyncio.wait_for(proc.wait(), timeout)
+        finally:
+            _end(proc, own_group)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(proc.wait(), 5.0)
+        texts = []
+        for file in (output, errors):
+            file.seek(0)
+            texts.append(file.read().decode(errors="replace"))
+        return status, texts[0], texts[1]
 
 
 _RUN_RUFF = (

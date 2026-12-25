@@ -20,6 +20,7 @@ from mcpforge.mcp_server import validate
 from mcpforge.validator import (
     _matches,
     _python,
+    check_import,
     project_environment,
     run_tests,
     uv_sync,
@@ -265,6 +266,52 @@ async def test_the_installed_pytest_runs_and_no_other(
     assert ("pytest is not installed" in "".join(result["errors"])) is not installed
 
 
+CHILD = """
+import subprocess, sys
+code = "import time\\nwhile True: print(1, file=open('ticks', 'a'), flush=True); time.sleep(0.01)"
+subprocess.Popen([sys.executable, "-c", code])
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there only the process itself is ended")
+@pytest.mark.parametrize("step", ["import", "tests"])
+@pytest.mark.parametrize("ending", ["finished", "timeout", "cancelled"])
+async def test_nothing_that_validation_started_lives_on(
+    project: Path, monkeypatch, step: str, ending: str
+) -> None:
+    """The child inherits the output, and keeps writing to a file until it is ended."""
+    environment, ticks = Path(sys.prefix), project / "ticks"
+    for name in ("_IMPORT_TIMEOUT", "_TEST_TIMEOUT"):
+        monkeypatch.setattr(validator, name, 5.0 if ending == "timeout" else 50.0)
+    wait = "import time, os\nwhile not os.path.exists('ticks'): time.sleep(0.01)\n"
+    if ending != "finished":
+        wait += "time.sleep(60)\n"
+    code = CHILD + wait + "mcp = 1\n"
+    if step == "import":
+        (project / "server.py").write_text(code)
+        running = asyncio.create_task(check_import(project, environment))
+    else:
+        (project / "test_server.py").write_text(code + "def test_it(): pass\n")
+        running = asyncio.create_task(run_tests(project, environment))
+
+    started = time.monotonic()
+    if ending == "cancelled":
+        while not ticks.exists():
+            await asyncio.sleep(0.01)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        result = await running
+        assert result[0] is (ending == "finished"), result
+        assert ("timed out after 5 seconds" in str(result[-1])) is (ending == "timeout")
+    assert time.monotonic() - started < 40
+
+    size = ticks.stat().st_size
+    await asyncio.sleep(0.3)
+    assert ticks.stat().st_size == size > 0
+
+
 @pytest.mark.parametrize(
     ("platform", "files", "python", "folders", "marked"),
     [
@@ -298,11 +345,19 @@ def test_layouts_of_an_environment(
     assert variables.get("VIRTUAL_ENV") == (str(tmp_path) if marked else None)
 
 
-async def test_a_folder_without_a_server_is_a_result(project: Path) -> None:
+async def test_a_folder_without_a_readable_server_is_a_result(project: Path) -> None:
     (project / "empty").mkdir()
     result = await validate("empty")
     assert result["validation_mode"] == "not_run"
     assert result["errors"] == [f"No server.py or src/server.ts found in {project / 'empty'}"]
+
+    (project / "server.py").write_bytes(b"x = '\xff'\n")
+    result = await validate(str(project))
+    assert result["validation_mode"] == "not_run" and "not UTF-8" in result["errors"][0]
+
+    (project / "server.py").write_text("x = " + "-" * 100_000 + "1\n")
+    result = await validate(str(project))
+    assert result["syntax_ok"] is False and "cannot parse" in result["errors"][0]
 
 
 async def test_a_python_that_cannot_start_is_reported(project: Path, monkeypatch) -> None:

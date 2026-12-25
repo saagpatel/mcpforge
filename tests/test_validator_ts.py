@@ -1,6 +1,8 @@
 """Tests for the TypeScript validator."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from mcpforge.validator_ts import (
     TypeScriptWriteOnlyResult,
@@ -10,25 +12,14 @@ from mcpforge.validator_ts import (
     run_tests_ts,
     validate_server_ts,
 )
+from tests.fake_process import FakeProcess, end_fake, started
+
+_mock_process = FakeProcess
 
 
-def _mock_process(
-    stdout: bytes = b"",
-    stderr: bytes = b"",
-    returncode: int = 0,
-    *,
-    timeout: bool = False,
-) -> AsyncMock:
-    proc = AsyncMock()
-    proc.communicate = (
-        AsyncMock(side_effect=TimeoutError())
-        if timeout
-        else AsyncMock(return_value=(stdout, stderr))
-    )
-    proc.kill = MagicMock()
-    proc.wait = AsyncMock()
-    proc.returncode = returncode
-    return proc
+@pytest.fixture(autouse=True)
+def _no_real_process_is_ended(monkeypatch) -> None:
+    monkeypatch.setattr("mcpforge.sandbox._end", end_fake)
 
 
 def test_parse_vitest_counts_uses_tests_summary_not_file_summary() -> None:
@@ -70,27 +61,25 @@ class TestNpmInstall:
     async def test_runs_npm_install_in_output_dir(self, tmp_path):
         proc = _mock_process()
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
             await npm_install(tmp_path)
 
         mock_exec.assert_called_once()
         assert mock_exec.call_args.args[:2] == ("npm", "install")
         assert mock_exec.call_args.kwargs["cwd"] == tmp_path.resolve()
         proc.kill.assert_not_called()
-        proc.wait.assert_not_called()
 
     async def test_timeout_kills_and_waits_for_process(self, tmp_path):
         proc = _mock_process(timeout=True)
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             await npm_install(tmp_path)
 
         proc.kill.assert_called_once()
-        proc.wait.assert_called_once()
 
     async def test_nonzero_exit_returns_install_error(self, tmp_path):
         proc = _mock_process(stderr=b"package unavailable", returncode=1)
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             error = await npm_install(tmp_path)
         assert error == "Dependency installation failed: package unavailable"
 
@@ -99,7 +88,7 @@ class TestCheckTypes:
     async def test_success_returns_ok_without_errors(self, tmp_path):
         proc = _mock_process(stdout=b"typecheck clean\n")
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
             ok, errors = await check_types(tmp_path)
 
         assert ok is True
@@ -116,7 +105,7 @@ class TestCheckTypes:
             returncode=2,
         )
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             ok, errors = await check_types(tmp_path)
 
         assert ok is False
@@ -128,13 +117,12 @@ class TestCheckTypes:
     async def test_timeout_kills_waits_and_returns_error(self, tmp_path):
         proc = _mock_process(timeout=True)
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             ok, errors = await check_types(tmp_path)
 
         assert ok is False
         assert errors == ["tsc --noEmit timed out after 60 seconds"]
         proc.kill.assert_called_once()
-        proc.wait.assert_called_once()
 
 
 class TestRunTestsTs:
@@ -142,7 +130,7 @@ class TestRunTestsTs:
         output = "      Tests  2 passed (2)\n"
         proc = _mock_process(stdout=output.encode())
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)) as mock_exec:
             passed, tests_run, tests_failed, test_output = await run_tests_ts(tmp_path)
 
         assert passed is True
@@ -156,7 +144,7 @@ class TestRunTestsTs:
         output = "      Tests  1 failed | 2 passed (3)\n"
         proc = _mock_process(stdout=output.encode(), returncode=1)
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             passed, tests_run, tests_failed, test_output = await run_tests_ts(tmp_path)
 
         assert passed is False
@@ -167,7 +155,7 @@ class TestRunTestsTs:
     async def test_timeout_kills_waits_and_returns_timeout_result(self, tmp_path):
         proc = _mock_process(timeout=True)
 
-        with patch("asyncio.create_subprocess_exec", return_value=proc):
+        with patch("asyncio.create_subprocess_exec", side_effect=started(proc)):
             passed, tests_run, tests_failed, test_output = await run_tests_ts(tmp_path)
 
         assert passed is False
@@ -175,7 +163,6 @@ class TestRunTestsTs:
         assert tests_failed == 0
         assert test_output == "Tests timed out after 120 seconds"
         proc.kill.assert_called_once()
-        proc.wait.assert_called_once()
 
 
 class TestValidateServerTs:
@@ -216,7 +203,9 @@ class TestValidateServerTs:
             returncode=2,
         )
 
-        with patch("asyncio.create_subprocess_exec", side_effect=[npm_proc, tsc_proc]) as mock_exec:
+        with patch(
+            "asyncio.create_subprocess_exec", side_effect=started(npm_proc, tsc_proc)
+        ) as mock_exec:
             result = await validate_server_ts(tmp_path)
 
         assert result.syntax_ok is False
@@ -230,7 +219,7 @@ class TestValidateServerTs:
     async def test_install_failure_stops_before_typecheck_and_tests(self, tmp_path):
         npm_proc = _mock_process(stderr=b"package unavailable", returncode=1)
         with (
-            patch("asyncio.create_subprocess_exec", return_value=npm_proc) as mock_exec,
+            patch("asyncio.create_subprocess_exec", side_effect=started(npm_proc)) as mock_exec,
             patch("mcpforge.validator_ts.check_types", new=AsyncMock()) as mock_types,
             patch("mcpforge.validator_ts.run_tests_ts", new=AsyncMock()) as mock_tests,
         ):
@@ -248,7 +237,9 @@ class TestValidateServerTs:
         vitest_output = "      Tests  2 passed (2)\n"
         vitest_proc = _mock_process(stdout=vitest_output.encode())
 
-        with patch("asyncio.create_subprocess_exec", side_effect=[npm_proc, tsc_proc, vitest_proc]):
+        with patch(
+            "asyncio.create_subprocess_exec", side_effect=started(npm_proc, tsc_proc, vitest_proc)
+        ):
             result = await validate_server_ts(tmp_path)
 
         assert result.syntax_ok is True
@@ -268,7 +259,9 @@ class TestValidateServerTs:
         vitest_output = "      Tests  1 failed | 2 passed (3)\n"
         vitest_proc = _mock_process(stdout=vitest_output.encode(), returncode=1)
 
-        with patch("asyncio.create_subprocess_exec", side_effect=[npm_proc, tsc_proc, vitest_proc]):
+        with patch(
+            "asyncio.create_subprocess_exec", side_effect=started(npm_proc, tsc_proc, vitest_proc)
+        ):
             result = await validate_server_ts(tmp_path)
 
         assert result.syntax_ok is True
@@ -280,3 +273,9 @@ class TestValidateServerTs:
         assert result.tests_failed == 1
         assert result.test_output == vitest_output
         assert result.errors == []
+
+
+async def test_a_missing_npx_is_a_result(tmp_path) -> None:
+    with patch("asyncio.create_subprocess_exec", side_effect=FileNotFoundError("npx")):
+        assert await check_types(tmp_path) == (False, ["Could not start tsc: npx"])
+        assert await run_tests_ts(tmp_path) == (False, 0, 0, "Could not start vitest: npx")

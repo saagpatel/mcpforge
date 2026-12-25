@@ -60,7 +60,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 - The MCP server's `validate` also returns the `errors` when validation ran, and answers
-  `not_run` for a folder without a server instead of failing.
+  `not_run` for a folder without a server and for a `server.py` it cannot read, instead
+  of failing.
+- Processes that the import check or the tests started are ended with them, also after a
+  timeout or a cancelled call. They could run on, and hold up the answer. On Windows only
+  the step itself is ended.
+- Folder names and messages with square brackets are printed as they are.
 
 ## [0.4.0] - 2026-12-24
 

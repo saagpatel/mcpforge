@@ -1,12 +1,12 @@
 """TypeScript validator: type-check and test a generated TS MCP server."""
 
-import asyncio
 import logging
 import re
 from pathlib import Path
 from typing import Literal
 
 from mcpforge.models import ValidationNotRunResult, ValidationResult
+from mcpforge.sandbox import run_command
 
 logger = logging.getLogger(__name__)
 
@@ -52,28 +52,18 @@ async def npm_install(output_dir: Path) -> str | None:
     Returns an error message when installation fails.
     """
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "npm",
-            "install",
-            cwd=output_dir.resolve(),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        status, _, stderr = await run_command(
+            ["npm", "install"], output_dir, timeout=120.0, own_group=False
         )
-    except OSError as exc:
-        return f"Dependency installation failed: {exc}"
-    try:
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-        if proc.returncode != 0:
-            message = stderr.decode(errors="replace").strip()
-            if not message:
-                message = f"npm install exited with status {proc.returncode}"
-            return f"Dependency installation failed: {message}"
-        return None
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
         logger.warning("npm install timed out after 120 seconds in %s", output_dir)
         return "Dependency installation timed out after 120 seconds"
+    except OSError as exc:
+        return f"Dependency installation failed: {exc}"
+    if status != 0:
+        message = stderr.strip() or f"npm install exited with status {status}"
+        return f"Dependency installation failed: {message}"
+    return None
 
 
 async def check_types(output_dir: Path) -> tuple[bool, list[str]]:
@@ -81,25 +71,17 @@ async def check_types(output_dir: Path) -> tuple[bool, list[str]]:
 
     Returns (ok, error_lines).
     """
-    proc = await asyncio.create_subprocess_exec(
-        "npx",
-        "tsc",
-        "--noEmit",
-        cwd=output_dir.resolve(),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
     try:
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=60.0)
-        output = stdout.decode(errors="replace")
-        if proc.returncode == 0:
-            return True, []
-        error_lines = [line for line in output.splitlines() if line.strip()]
-        return False, error_lines
+        status, output, _ = await run_command(
+            ["npx", "tsc", "--noEmit"], output_dir, timeout=60.0, merge=True
+        )
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
         return False, ["tsc --noEmit timed out after 60 seconds"]
+    except OSError as exc:
+        return False, [f"Could not start tsc: {exc}"]
+    if status == 0:
+        return True, []
+    return False, [line for line in output.splitlines() if line.strip()]
 
 
 async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:
@@ -107,23 +89,16 @@ async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:
 
     Returns (all_passed, tests_run, tests_failed, output_text).
     """
-    proc = await asyncio.create_subprocess_exec(
-        "npx",
-        "vitest",
-        "run",
-        cwd=output_dir.resolve(),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
     try:
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-        output = stdout.decode(errors="replace")
-        tests_run, tests_failed_count = _parse_vitest_counts(output)
-        return proc.returncode == 0, tests_run, tests_failed_count, output
+        status, output, _ = await run_command(
+            ["npx", "vitest", "run"], output_dir, timeout=120.0, merge=True
+        )
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
         return False, 0, 0, "Tests timed out after 120 seconds"
+    except OSError as exc:
+        return False, 0, 0, f"Could not start vitest: {exc}"
+    tests_run, tests_failed_count = _parse_vitest_counts(output)
+    return status == 0, tests_run, tests_failed_count, output
 
 
 async def validate_server_ts(output_dir: Path, *, skip_execution: bool = False) -> ValidationResult:
