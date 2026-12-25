@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "An MCP server that integrates with a customer support REST API to manage tickets, notes, service status, and triage workflows."
 requires-python = ">=3.12"
 dependencies = [
-    "fastmcp>=3.4.10,<4",
+    "fastmcp>=4.2.11,<5",
 
     "httpx",
 

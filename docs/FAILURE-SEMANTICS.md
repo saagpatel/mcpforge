@@ -110,6 +110,7 @@ pagination examples. Failed outcomes set
     }
   ],
   "isError": true,
+  "resultType": "complete",
   "structuredContent": {
     "failure": {
       "detail": "upstream returned malformed data",
@@ -136,6 +137,7 @@ pagination examples. Failed outcomes set
     }
   ],
   "isError": false,
+  "resultType": "complete",
   "structuredContent": {
     "failure": {
       "detail": "upstream timed out",

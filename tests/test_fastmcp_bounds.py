@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REQUIRED = "fastmcp>=3.4.10,<4"
+REQUIRED = "fastmcp>=4.2.11,<5"
 # A fastmcp requirement as written in pyproject.toml, fastmcp.json and templates.
 REQUIREMENT = re.compile(r"""["']fastmcp\s*[<>=~!][^"']*["']""")
 SKIP_PARTS = {"node_modules", ".venv", "dist", "__pycache__", ".git"}
@@ -83,7 +83,8 @@ def test_an_example_that_drops_the_dependency_is_found(tmp_path: Path) -> None:
         ([], True),
         (["httpx"], True),
         (["fastmcp"], True),
-        (["fastmcp>=3.4.10"], True),
+        (["fastmcp>=4.2.11"], True),
+        (["fastmcp>=3.4.10,<4"], True),
     ):
         text = f'[project]\nname = "x"\nversion = "0"\ndependencies = {dependencies!r}\n'
         manifest.write_text(text + "# fastmcp in a comment does not count\n", encoding="utf-8")

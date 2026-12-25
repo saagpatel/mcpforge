@@ -74,8 +74,8 @@ echo "== installing the generated server and its dev tools"
 (cd weather-server && uv sync --quiet)
 echo "== FastMCP version really installed for the generated server"
 (cd weather-server && uv run --no-sync python -c \
-  "import importlib.metadata as m, sys; v = m.version('fastmcp'); print('fastmcp', v, '| mcp', m.version('mcp')); sys.exit(not v.startswith('3.'))") ||
-  { echo "the generated server has to stay on FastMCP 3" >&2; exit 1; }
+  "import importlib.metadata as m, sys; v = m.version('fastmcp'); print('fastmcp', v, '| mcp', m.version('mcp')); sys.exit(not v.startswith('4.'))") ||
+  { echo "the generated server has to use FastMCP 4" >&2; exit 1; }
 
 echo "== the demo's own tests"
 (cd weather-server && uv run --no-sync pytest -q)

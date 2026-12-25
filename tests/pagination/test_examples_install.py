@@ -6,13 +6,10 @@ import subprocess
 import sys
 import tomllib
 from contextlib import asynccontextmanager
-from datetime import timedelta
 from pathlib import Path
 
 import anyio
 import pytest
-from mcp import ClientSession, McpError, StdioServerParameters, types
-from mcp.client.stdio import stdio_client
 
 from mcpforge.pagination.examples_gen import COMMITTED_EXAMPLE_PATTERNS
 
@@ -36,11 +33,15 @@ def installed_example(request, tmp_path):
     # Match the locked runtime versions instead of resolving newer releases.
     lock = tomllib.loads((Path(__file__).parents[2] / "uv.lock").read_text())
     constraints = tmp_path / "constraints.txt"
+    locked: dict[str, list[str]] = {}
+    for package in lock["package"]:
+        if "registry" in package["source"]:
+            locked.setdefault(package["name"], []).append(package["version"])
+    # A package locked at several versions (one per Python or platform marker) has no
+    # single pin, so leave it to the resolver.
     constraints.write_text(
         "\n".join(
-            f"{package['name']}=={package['version']}"
-            for package in lock["package"]
-            if "registry" in package["source"]
+            f"{name}=={versions[0]}" for name, versions in locked.items() if len(versions) == 1
         )
         + "\n"
     )
@@ -71,31 +72,82 @@ def installed_example(request, tmp_path):
     return executable, package, python, tmp_path
 
 
+class WireError(Exception):
+    """A JSON-RPC error response."""
+
+    def __init__(self, error):
+        super().__init__(error["message"])
+        self.error = error
+
+
+class RawSession:
+    """Speak line-delimited JSON-RPC to a stdio server and record every response.
+
+    Raw envelopes keep the check independent of any client library's result models.
+    """
+
+    def __init__(self, process, responses):
+        self.process = process
+        self.responses = responses
+        self._next_id = 0
+
+    async def request(self, method, params):
+        self._next_id += 1
+        message = {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params}
+        await self.process.stdin.send((json.dumps(message) + "\n").encode())
+        with anyio.fail_after(20):
+            while True:
+                line = await self._readline()
+                response = json.loads(line)
+                if response.get("id") == self._next_id:
+                    break
+        self.responses.append(response)
+        if "error" in response:
+            raise WireError(response["error"])
+        return response["result"]
+
+    async def notify(self, method):
+        message = {"jsonrpc": "2.0", "method": method}
+        await self.process.stdin.send((json.dumps(message) + "\n").encode())
+
+    async def _readline(self):
+        buffer = getattr(self, "_buffer", b"")
+        while b"\n" not in buffer:
+            buffer += await self.process.stdout.receive()
+        line, _, self._buffer = buffer.partition(b"\n")
+        return line
+
+    async def call_tool(self, name, arguments):
+        return await self.request("tools/call", {"name": name, "arguments": arguments})
+
+    async def list_resources(self, cursor=None):
+        return await self.request(
+            "resources/list", {"cursor": cursor} if cursor is not None else {}
+        )
+
+    async def read_resource(self, uri):
+        return await self.request("resources/read", {"uri": uri})
+
+
 @asynccontextmanager
 async def recorded_session(command, args, cwd):
-    """Record JSON-RPC envelopes before ClientSession parses result schemas."""
+    """Start the server over stdio, run the handshake and record raw responses."""
     responses = []
-    params = StdioServerParameters(command=str(command), args=args, cwd=cwd)
-    async with stdio_client(params) as (read, write):
-        sender, receiver = anyio.create_memory_object_stream(16)
-
-        async def forward():
-            async with sender:
-                async for message in read:
-                    if not isinstance(message, Exception):
-                        root = message.message.root
-                        if isinstance(root, (types.JSONRPCResponse, types.JSONRPCError)):
-                            responses.append(root.model_dump(by_alias=True, exclude_none=True))
-                    await sender.send(message)
-
-        async with anyio.create_task_group() as group:
-            group.start_soon(forward)
-            async with ClientSession(
-                receiver, write, read_timeout_seconds=timedelta(seconds=20)
-            ) as session:
-                await session.initialize()
-                yield session, responses
-            group.cancel_scope.cancel()
+    async with await anyio.open_process([str(command), *args], cwd=cwd) as process:
+        session = RawSession(process, responses)
+        try:
+            await session.request(
+                "initialize",
+                {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "pagination-test", "version": "0"},
+                },
+            )
+            await session.notify("notifications/initialized")
+            yield session, responses
+        finally:
+            process.terminate()
 
 
 def tamper(cursor):
@@ -104,7 +156,6 @@ def tamper(cursor):
 
 
 def tool_response(responses):
-    # ClientSession can issue tools/list after tools/call to check output schemas.
     return next(
         response["result"]
         for response in reversed(responses)
@@ -113,12 +164,12 @@ def tool_response(responses):
 
 
 async def assert_invalid(session, responses, *, method, cursor):
-    with pytest.raises(McpError) as raised:
+    with pytest.raises(WireError) as raised:
         if method == "resources/list":
             await session.list_resources(cursor=cursor)
         else:
             await session.call_tool("list_records", {"cursor": cursor})
-    assert raised.value.error.code == -32602
+    assert raised.value.error["code"] == -32602
     assert responses[-1]["error"]["code"] == -32602
     assert "result" not in responses[-1]
 
@@ -140,7 +191,7 @@ async def test_installed_stdio_pagination_and_invalid_cursors(installed_example)
             assert wire.get("isError", False) is False
             assert "structuredContent" in wire, wire
             page = wire["structuredContent"]
-            assert result.structuredContent == page
+            assert json.loads(result["content"][0]["text"]) == page
             assert page["outcome"] == {"status": "complete", "failure": None}
             assert len(page["items"]) <= dataset["page_size"]
             items.extend(page["items"])
@@ -156,7 +207,7 @@ async def test_installed_stdio_pagination_and_invalid_cursors(installed_example)
         # Replaying a consumed tool continuation is a failed page_shifted outcome.
         replay = await session.call_tool("list_records", {"cursor": tool_cursor})
         wire = tool_response(responses)
-        assert replay.isError
+        assert replay["isError"]
         assert wire["isError"] is True
         assert wire["structuredContent"]["items"] == []
         assert wire["structuredContent"]["outcome"]["status"] == "failed"
@@ -180,7 +231,7 @@ async def test_installed_stdio_pagination_and_invalid_cursors(installed_example)
         assert set(uris) == {f"record://records/{item['id']}" for item in items}
         for uri in uris:
             result = await session.read_resource(uri)
-            assert json.loads(result.contents[0].text) in items
+            assert json.loads(result["contents"][0]["text"]) in items
 
         assert tool_cursor and resource_cursor
         for method, valid, other in (
@@ -218,7 +269,7 @@ s.main()
 """
     async with recorded_session(python, ["-I", "-c", script], directory) as (session, responses):
         failed = await session.call_tool("list_records", {})
-        assert failed.isError
+        assert failed["isError"]
         wire = tool_response(responses)
         assert wire["isError"] is True
         envelope = wire["structuredContent"]
@@ -234,7 +285,7 @@ s.main()
         )
 
         incomplete = await session.call_tool("partial_records", {})
-        assert not incomplete.isError
+        assert not incomplete.get("isError", False)
         wire = tool_response(responses)
         assert wire.get("isError", False) is False
         envelope = wire["structuredContent"]

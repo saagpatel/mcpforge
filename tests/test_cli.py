@@ -30,7 +30,7 @@ class TestHelp:
         runner = CliRunner()
         result = runner.invoke(cli, ["--help"])
         assert result.exit_code == 0
-        assert "Generate FastMCP 3.x MCP servers" in result.output
+        assert "Generate FastMCP 4 MCP servers" in result.output
 
     def test_generate_help(self):
         runner = CliRunner()

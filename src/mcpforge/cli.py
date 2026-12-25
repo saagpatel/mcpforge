@@ -635,7 +635,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 @click.group(cls=Commands)
 @click.version_option(version=__version__, prog_name="mcpforge")
 def cli() -> None:
-    """mcpforge — Generate FastMCP 3.x MCP servers from plain-English descriptions."""
+    """mcpforge — Generate FastMCP 4 MCP servers from plain-English descriptions."""
     log_to_terminal()
 
 
