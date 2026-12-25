@@ -50,31 +50,35 @@ with a deadline. It adds the outcome envelope and these rules:
   the schema are `malformed`. `TimeoutError` is `timeout`. Every other `Exception` is
   `upstream_error`, including a client library's own timeout class such as
   `httpx.TimeoutException`.
-- **First failure.** The runtime closes a stream with `aclose()` after its last item. An
-  error while closing decides the outcome only if nothing failed before.
+- **First failure.** The runtime closes a stream with `aclose()` after its last item, and
+  the deadline no longer runs then. An error while closing decides the outcome only if
+  nothing failed before.
 - **Cancellation.** An `Exception` of the operation becomes an outcome. A `CancelledError`
   is passed on, never turned into an outcome, and so is everything else outside
-  `Exception`, such as `GeneratorExit`. When a client cancels a request, the call ends
+  `Exception`, such as `GeneratorExit`, unless the client or the deadline cuts off the
+  closing of the stream after it. When a client cancels a request, the call ends
   with that cancellation, whatever the operation does with it.
 
 What it does not promise:
 
 - **Cleanup that waits can be cut off,** by a client that cancels and by the deadline. Both
-  cancel again at every `await`, not only once. So a generator's own `finally` stops at its
-  first real wait. `aclose()` by the runtime comes after the deadline, so only a client
-  cuts it off. Put cleanup that has to finish, such as a rollback or an unlock, into a
-  shield:
+  cancel again at every `await`, not only once. So a generator's own `finally`, and
+  `aclose()` after an interrupted step, stop at their first real wait. Put cleanup that has
+  to finish, such as a rollback or an unlock, into a shield:
 
   ```python
+  from anyio import CancelScope
+
   finally:
-      with anyio.CancelScope(shield=True):
+      with CancelScope(shield=True):
           await connection.rollback()
   ```
 
-  anyio is installed with every generated server, because `mcp` needs it.
+  anyio is installed with every generated server, because `mcp` needs it. Import it this
+  way: the check of generated code asks for a review of every other import from anyio.
 - **Cleanup has no time limit.** The call returns when the operation has ended and its
   stream is closed. Cleanup that hangs holds the call; behind a shield not even the client
-  can end it. Use `anyio.move_on_after(5, shield=True)` for a limit.
+  can end it. For a limit, use `move_on_after(5, shield=True)` from anyio.
 - **A generator's own `finally` is part of its step.** An error it raises replaces the
   generator's earlier error.
 - **Blocking code can't be interrupted.** Neither can an operation that ignores

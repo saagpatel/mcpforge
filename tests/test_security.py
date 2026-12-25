@@ -57,29 +57,24 @@ async def create_todo(title: str) -> dict:
         findings = check_security(code)
         assert any("shutil.rmtree" in f for f in findings)
 
-    @pytest.mark.parametrize("part", ["run_process", "open_process", "to_process.run_sync"])
-    def test_reports_processes_started_through_anyio(self, part):
-        assert "DANGEROUS" in check_security(f"import anyio\nanyio.{part}(['ls'])\n")[0]
-        assert "DANGEROUS" in check_security(f"import anyio\nstart = anyio.{part}\n")[0]
+    def test_allows_only_the_anyio_names_that_protect_cleanup(self):
+        assert check_security("from anyio import CancelScope, move_on_after\n") == []
 
     @pytest.mark.parametrize(
         "code",
         [
-            "from anyio import run_process\n",
-            "from anyio import CancelScope, open_process as start\n",
-            "from anyio import to_process\n",
-            "from anyio.to_process import run_sync\n",
-            "import anyio.to_process\n",
+            "import anyio\n",
             "import anyio as a\n",
             "from anyio import *\n",
+            "from anyio import CancelScope as run_process\n",
+            "from anyio import CancelScope, run_process\n",
+            "from anyio.to_process import run_sync\n",
+            "from .anyio import CancelScope\n",
+            "from failure_runtime import call_operation\n",
         ],
     )
-    def test_reports_imports_of_anyio_that_can_start_processes(self, code):
+    def test_everything_else_from_anyio_still_needs_a_review(self, code):
         assert ["WARNING: unknown import" in finding for finding in check_security(code)] == [True]
-
-    def test_allows_anyio_for_cleanup(self):
-        code = "import anyio\nfrom anyio import CancelScope, move_on_after\nimport anyio.abc\n"
-        assert check_security(code + "anyio.CancelScope(shield=True)\n") == []
 
     def test_flags_unknown_import(self):
         code = "import boto3\n"
