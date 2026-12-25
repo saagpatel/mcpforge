@@ -9,7 +9,7 @@ from click.testing import CliRunner
 from mcpforge import mcp_server
 from mcpforge.cli import cli
 from mcpforge.models import ServerPlan, ToolDef, ValidationResult
-from mcpforge.utils import folder_id, refuse_links
+from mcpforge.utils import refuse_links
 
 PLAN = ServerPlan(name="X", description="x", tools=[ToolDef(name="a", description="a", params=[])])
 PLACES = {"link": Path.symlink_to, "hard link": Path.hardlink_to}
@@ -25,7 +25,7 @@ def test_a_pipe_is_refused_without_opening_it(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "test_server.py")
     with patch("builtins.open", side_effect=OSError), patch("os.open", side_effect=OSError):
         with pytest.raises(ValueError, match="test_server.py is a link or not a regular file"):
-            refuse_links(tmp_path, folder_id(tmp_path))
+            refuse_links(tmp_path)
 
 
 @pytest.mark.parametrize("when", ["validation", "repair"])
@@ -118,34 +118,3 @@ async def test_update_stops_at_a_link(
     assert outside.read_text() == "made-up text"
     others = {"server.py", "test_server.py"} - {name}
     assert {(project / file).read_text() for file in others} == {"original"}
-
-
-@pytest.mark.parametrize("kind", ["link", "folder"])
-@pytest.mark.parametrize("over_mcp", [False, True])
-async def test_update_stops_if_the_project_was_replaced(
-    tmp_path, monkeypatch, over_mcp, kind
-) -> None:
-    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
-    project, client, outside = tmp_path / "project", AsyncMock(), tmp_path / "outside"
-    for folder in (project, outside):
-        folder.mkdir()
-        (folder / "server.py").write_text("original")
-
-    async def answer(**_: object) -> str:
-        project.rename(tmp_path / "away")
-        project.symlink_to(outside) if kind == "link" else outside.rename(project)
-        return '{"server_code": "new", "test_code": "new"}'
-
-    client.generate.side_effect = answer
-    module, factory = ("mcp_server", "_get_client") if over_mcp else ("cli", "_create_cli_client")
-    with patch(f"mcpforge.{module}.{factory}", return_value=client):
-        if over_mcp:
-            with pytest.raises(ValueError, match="replaced by another folder"):
-                await mcp_server.update("project", "change")
-        else:
-            args = ["update", str(project), "change", "--yes"]
-            result = await asyncio.to_thread(CliRunner().invoke, cli, args)
-            assert result.exit_code == 1
-            assert "replacedbyanotherfolder" in "".join(result.output.split())
-    assert sorted(p.name for p in project.iterdir()) == ["server.py"]
-    assert (project / "server.py").read_text() == "original"

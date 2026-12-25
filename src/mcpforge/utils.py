@@ -31,23 +31,12 @@ def strip_code_fences(text: str) -> str:
     return text.strip()
 
 
-def folder_id(project: Path) -> tuple[int, int]:
-    """What stays the same as long as `project` is the same folder; (0, 0) if there is none."""
-    try:
-        found = os.stat(project)
-    except FileNotFoundError:
-        return 0, 0
-    return found.st_dev, found.st_ino
-
-
-def refuse_links(project: Path, folder: tuple[int, int]) -> None:
+def refuse_links(project: Path) -> None:
     """Stop if a file that `update` or self-heal is about to use is a link.
 
-    A link, also a hard link, can lead to a file outside the project. So can another folder
-    that took the project's place since `folder` was noted, for example behind a link.
+    A link, also a hard link, can lead to a file outside the project. This finds links that are
+    there; it does not protect against a program that changes the folder at the same time.
     """
-    if folder_id(project) != folder:
-        raise ValueError(f"{project} was replaced by another folder meanwhile; nothing is written.")
     for name in ("server.py", "test_server.py", "server.py.bak", "test_server.py.bak"):
         path = project / name
         if os.path.lexists(path):

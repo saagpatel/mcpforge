@@ -33,15 +33,15 @@ under 0.4.0, without two unfinished parts (see Removed).
   - FastMCP's own `fastmcp run` reads the file before mcpforge's code starts, so this fix
     doesn't cover it. Start the server with one of the two commands above.
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
-  is a link, also a hard link, or if the project folder was replaced during the call. They
-  used to read and write through it, which could reach a file outside the project. A program
-  that swaps files at the very moment of writing is not stopped.
+  is a link, also a hard link. They used to read and write through it, which could reach a
+  file outside the project. This finds links that are there when mcpforge looks. It does not
+  protect against another program that changes the project folder at the same time.
 - Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
   variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
   They could load code from the current folder or make lint overwrite a file. Ruff no
   longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails both.
-  After `pip install --user -e`, ruff is no longer found: install mcpforge in an
-  environment of its own.
+  After `pip install --user -e`, and on Windows after any `pip install --user`, ruff is no
+  longer found: install mcpforge in an environment of its own.
 
 ### Removed
 
