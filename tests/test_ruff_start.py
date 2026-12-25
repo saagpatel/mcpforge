@@ -172,7 +172,8 @@ def test_a_ruff_program_in_the_home_folder_is_not_started(
     (programs / "ruff").symlink_to(shutil.which("true"))  # it would find no error
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "server.py").write_text("import os\n")
-    assert check_lint(tmp_path / "server.py") != []
+    assert check_lint(tmp_path / "server.py") == [sandbox.RUFF_MISSING]
+    assert _bundled_ruff()["detail"] == sandbox.RUFF_MISSING
 
 
 def test_a_link_keeps_its_name_for_the_projects_rules(tmp_path: Path) -> None:

@@ -84,6 +84,11 @@ RUFF_MISSING = (
 )
 
 
+def ruff_is_missing(message: str) -> bool:
+    """Whether Python found no ruff module, or the module found no program."""
+    return "No module named ruff" in message or "Could not find the ruff binary" in message
+
+
 def ruff_command(*args: str) -> list[str]:
     """Start the ruff installed with mcpforge; use it with ruff_env().
 
