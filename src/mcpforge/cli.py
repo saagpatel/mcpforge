@@ -21,6 +21,7 @@ from mcpforge.contracts import FailureContract
 from mcpforge.demo import WEATHER_DEMO_DESCRIPTION, load_demo_client
 from mcpforge.discovery import find_servers
 from mcpforge.doctor import run_doctor
+from mcpforge.failure import check_tool_names
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
@@ -46,6 +47,7 @@ from mcpforge.utils import refuse_links, strip_code_fences
 from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
+    check_output_dir,
     resolve_default_output_dir,
     resolve_output_dir,
     write_server,
@@ -243,6 +245,11 @@ async def _run_generate(
     # Interactive refinement loop
     if interactive:
         while True:
+            if language == "python":
+                try:
+                    check_tool_names(plan)
+                except ValueError as exc:
+                    console.print(f"[yellow]Rename before generating:[/yellow] {escape(str(exc))}")
             feedback = click.prompt("Changes (Enter to proceed)", default="", show_default=False)
             if not feedback.strip():
                 break
@@ -258,6 +265,9 @@ async def _run_generate(
                 plan.transport = transport
             _display_plan(plan)
 
+    if language == "python":
+        check_tool_names(plan)
+
     if dry_run:
         return
 
@@ -269,6 +279,8 @@ async def _run_generate(
 
     output_root = None if output else Path.cwd().resolve()
     output_path = Path(output) if output else resolve_default_output_dir(plan, output_root)
+
+    check_output_dir(plan, output_path, force=force, language=language)
 
     # Stage 2: Generate code
     if language == "typescript":
@@ -627,7 +639,10 @@ def pagination_example_command(pattern: str, output_dir: Path, force: bool) -> N
 
     if output_dir.exists() and any(output_dir.iterdir()) and not force:
         raise click.ClickException(f"output directory is not empty: {output_dir}; use --force")
-    generate_example(pattern, output_dir)
+    try:
+        generate_example(pattern, output_dir)
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"wrote {pattern} pagination example to {output_dir}")
 
 
@@ -691,8 +706,6 @@ def failure_docs_command(target: Path, check_only: bool) -> None:
 @click.option("--json", "json_output", is_flag=True, help="Print machine-readable summary.")
 def contracts_fixtures_command(json_output: bool) -> None:
     """Run every pagination and upstream failure fixture."""
-    import tempfile
-
     from mcpforge.failure.fixtures import SERVER_TYPES, assert_expected, load_upstreams, run_fixture
     from mcpforge.pagination.datasets import load_datasets
     from mcpforge.pagination.harness import MutatingUpstream
@@ -736,15 +749,13 @@ def contracts_fixtures_command(json_output: bool) -> None:
     failure_total = len(upstreams) * len(SERVER_TYPES)
     failure_ok = 0
     failure_errors: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="mcpforge-contract-fixtures-") as temp:
-        for server_type in SERVER_TYPES:
-            for upstream in upstreams:
-                try:
-                    actual = run_fixture(server_type, upstream, Path(temp) / server_type)
-                    assert_expected(upstream, actual)
-                    failure_ok += 1
-                except Exception as exc:
-                    failure_errors.append(f"{upstream['name']} ({server_type}): {exc}")
+    for server_type in SERVER_TYPES:
+        for upstream in upstreams:
+            try:
+                assert_expected(upstream, run_fixture(server_type, upstream))
+                failure_ok += 1
+            except Exception as exc:
+                failure_errors.append(f"{upstream['name']} ({server_type}): {exc}")
 
     summary = {
         "pagination": {"matched": pagination_ok, "total": len(load_datasets())},
@@ -977,10 +988,7 @@ def generate(
         )
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}")
-        raise SystemExit(1)
-    except FileExistsError as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
@@ -1026,10 +1034,7 @@ def demo(output: str, force: bool) -> None:
         )
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}")
-        raise SystemExit(1)
-    except FileExistsError as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
@@ -1067,10 +1072,7 @@ def update(path: str, request: str, model: str, provider: str, yes: bool) -> Non
         asyncio.run(_run_update(path, request, model, provider, yes))
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
-    except FileNotFoundError as exc:
-        console.print(f"[red]Error:[/red] {escape(str(exc))}")
-        raise SystemExit(1)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
@@ -1290,7 +1292,7 @@ def init(
 
     try:
         write_server(plan, server_code, test_code, output_path, force=force)
-    except FileExistsError as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 

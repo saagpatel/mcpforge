@@ -9,17 +9,10 @@ import shutil
 from pathlib import Path
 from typing import Literal
 
-from mcpforge.contracts import default_contract
+from mcpforge.failure import effective_contracts
 from mcpforge.models import ServerPlan
 
 ServerType = Literal["python-single", "python-multi"]
-
-
-def _contracts(plan: ServerPlan) -> dict[str, dict[str, bool]]:
-    return {
-        tool.name: (tool.failure_contract or default_contract(tool)).model_dump()
-        for tool in plan.tools
-    }
 
 
 def _identifier(name: str) -> str:
@@ -46,7 +39,7 @@ def _runtime_path(name: str) -> Path:
 
 
 def _python_handlers(plan: ServerPlan) -> str:
-    contracts = _contracts(plan)
+    contracts = effective_contracts(plan)
     identifiers = _tool_identifiers(plan)
     contract_json = json.dumps(contracts, sort_keys=True, separators=(",", ":"))
     lines = [
@@ -116,7 +109,7 @@ def _write_python_multi(plan: ServerPlan, out: Path) -> None:
         for tool in plan.tools
     )
     encoded_contracts = json.dumps(
-        json.dumps(_contracts(plan), sort_keys=True, separators=(",", ":"))
+        json.dumps(effective_contracts(plan), sort_keys=True, separators=(",", ":"))
     )
     (out / "server.py").write_text(
         '"""Generated failure-aware Python server shell."""\n\n'
@@ -160,7 +153,7 @@ def _write_python_multi(plan: ServerPlan, out: Path) -> None:
     (tools_dir / "__init__.py").write_text('"""Generated tool handlers."""\n', encoding="utf-8")
     for tool in plan.tools:
         ident = f"_tool_{identifiers[tool.name]}"
-        contract = _contracts(plan)[tool.name]
+        contract = effective_contracts(plan)[tool.name]
         encoded_contract = json.dumps(json.dumps(contract, sort_keys=True, separators=(",", ":")))
         (tools_dir / f"{identifiers[tool.name]}.py").write_text(
             "from failure_runtime import call_upstream\n\n"
@@ -174,23 +167,16 @@ def _write_python_multi(plan: ServerPlan, out: Path) -> None:
         )
 
 
-def _write_readme(plan: ServerPlan, out: Path) -> None:
-    from mcpforge.failure.docs import failure_readme_section
-
-    (out / "README.md").write_text(
-        f"# {plan.name}\n\n" + failure_readme_section().rstrip() + "\n",
-        encoding="utf-8",
-    )
-
-
 def generate_server(plan: ServerPlan, output_dir: str | Path, server_type: ServerType) -> Path:
     """Emit one deterministic failure-aware server shell and its contract manifest."""
     if server_type not in {"python-single", "python-multi"}:
         raise ValueError(f"unsupported server type: {server_type}")
+    manifest = effective_contracts(plan)
     _tool_identifiers(plan)
     out = Path(output_dir)
+    if out.exists() and any(out.iterdir()):
+        raise FileExistsError(f"{out} already exists and is not empty")
     out.mkdir(parents=True, exist_ok=True)
-    manifest = _contracts(plan)
     (out / "failure_contracts.json").write_text(
         json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
     )
@@ -198,5 +184,4 @@ def generate_server(plan: ServerPlan, output_dir: str | Path, server_type: Serve
         _write_python_single(plan, out)
     else:
         _write_python_multi(plan, out)
-    _write_readme(plan, out)
     return out

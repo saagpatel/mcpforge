@@ -8,6 +8,7 @@ from mcpforge import __version__
 from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient
 from mcpforge.discovery import find_servers
 from mcpforge.doctor import run_doctor
+from mcpforge.failure import check_tool_names
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
@@ -29,6 +30,7 @@ from mcpforge.utils import refuse_links
 from mcpforge.validator import uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
+    check_output_dir,
     resolve_default_output_dir,
     resolve_output_dir,
     write_server,
@@ -165,6 +167,7 @@ async def generate(
             auth_profile=auth_profile,
             middleware_profiles=middleware_tuple,
         )
+        check_tool_names(server_plan)
 
     if dry_run:
         return {"plan": server_plan.model_dump(), "dry_run": True}
@@ -178,6 +181,7 @@ async def generate(
     else:
         out_dir = resolve_default_output_dir(server_plan, workspace)
 
+    check_output_dir(server_plan, out_dir, force=False, language=language)
     template_hint = TEMPLATE_HINTS.get(template, "")
     if language == "typescript":
         server_code = await generate_server_ts(server_plan, client)

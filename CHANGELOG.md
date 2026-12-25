@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Failure contracts: two tools with the same name, such as the OpenAPI operations
+  `listItems` and `list_items`, shared one retry permission, so a write could be marked
+  retryable. `generate` now refuses such a plan before it generates code. With
+  `--interactive` you can rename a tool first.
+- `generate` checks the output folder before it generates code. A folder that isn't empty
+  (without `--force`) used to be reported only after the paid model calls.
+- `generate`, `init` and `update` report a read-only file or a full disk as an error
+  message, not a traceback.
 - `failure_runtime.py` reports an operation's malformed JSON as `malformed`, which is
   never retryable, and its own `TimeoutError` as `timeout`. Both were `upstream_error`.
 - Values, items and the end of a stream that arrive after the deadline no longer count,
@@ -35,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
   is a link, also a hard link. They used to read and write through it, which could reach a
   file outside the project.
+- `generate --force`, `init --force` and `contracts pagination-example --force` stop too if a
+  file they would write, or a folder on the way to it, is a link.
 
 ## [0.4.0] - 2026-12-24
 
