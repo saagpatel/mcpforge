@@ -11,10 +11,11 @@ import pytest
 from click.testing import CliRunner
 from rich.console import Console
 
-from mcpforge.cli import cli
+from mcpforge.cli import _display_results, cli
 from mcpforge.mcp_server import validate
-from mcpforge.models import TESTS_STOPPED, ValidationResult
+from mcpforge.models import NO_TEST_RESULT, ServerPlan, ValidationResult
 from mcpforge.validator import uv_sync
+from mcpforge.validator_ts import run_tests_ts
 
 OUTPUT = "ERROR test_server.py - RuntimeError: login failed for [/tools/x], password hunter2"
 
@@ -37,7 +38,7 @@ def stopped(tmp_path: Path, monkeypatch) -> Path:
 async def test_the_caller_sees_the_output(stopped: Path) -> None:
     assert await uv_sync(stopped) is None
     result = await validate(str(stopped))
-    assert result["errors"][-1] == TESTS_STOPPED and result["lint_errors"]
+    assert result["errors"][-1] == NO_TEST_RESULT and result["lint_errors"]
     assert result["test_output"] == OUTPUT
 
     for option in (["--json"], []):
@@ -65,9 +66,41 @@ def test_self_heal_does_not_send_the_output(stopped: Path) -> None:
         CliRunner().invoke(cli, ["update", str(stopped), "change it", "--yes"])
 
     request = str(client.generate.call_args)
-    assert "F401" in request and TESTS_STOPPED in request
+    assert "F401" in request and NO_TEST_RESULT in request
     assert "hunter2" not in request
     assert OUTPUT in console.export_text()
+
+
+async def test_the_terminal_gets_no_control_characters(stopped: Path, monkeypatch) -> None:
+    raw = "a\tb\r\n\x1b]0;title\x07\x9b2J\rend"
+    monkeypatch.setattr("mcpforge.validator.run_tests", AsyncMock(return_value=(False, 0, 0, raw)))
+    monkeypatch.setattr("mcpforge.validator.check_security", lambda code: ["WARNING: \x1b[2J"])
+    assert await uv_sync(stopped) is None
+    result = await validate(str(stopped))
+    assert result["test_output"] == raw
+
+    console = Console(width=500, record=True)
+    with patch("mcpforge.cli.console", console):
+        await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(stopped)])
+        plan = ServerPlan(name="x", description="", tools=[])
+        _display_results(plan, _result(result), stopped, False)
+    shown = console.export_text()
+    for text in (r"\x1b]0;title\x07\x9b2J\rend", r"WARNING: \x1b[2J"):
+        assert shown.count(text) == 2
+    assert not set(shown) & {"\x1b", "\x07", "\x9b", "\r"}
+
+
+def _result(answer: dict) -> ValidationResult:
+    return ValidationResult(errors=answer["errors"], test_output=answer["test_output"])
+
+
+async def test_a_silent_vitest_is_no_success(tmp_path: Path, monkeypatch) -> None:
+    process = AsyncMock(returncode=3)
+    process.communicate.return_value = (b"", b"")
+    with patch("asyncio.create_subprocess_exec", return_value=process):
+        outcome = await run_tests_ts(tmp_path)
+    assert outcome == (False, 0, 0, "Vitest exited with status 3")
+    assert not ValidationResult(test_output=outcome[3]).tests_ok
 
 
 async def test_vitest_that_stops_early_is_reported(tmp_path: Path, monkeypatch) -> None:
@@ -82,7 +115,7 @@ async def test_vitest_that_stops_early_is_reported(tmp_path: Path, monkeypatch) 
         ),
     ):
         result = await validate(str(tmp_path))
-    assert (result["valid"], result["errors"]) == (False, [TESTS_STOPPED])
+    assert (result["valid"], result["errors"]) == (False, [NO_TEST_RESULT])
     assert result["test_output"] == OUTPUT
 
 

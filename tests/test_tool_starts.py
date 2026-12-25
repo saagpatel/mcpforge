@@ -14,7 +14,7 @@ import pytest
 
 from mcpforge import sandbox
 from mcpforge.mcp_server import validate
-from mcpforge.models import TESTS_STOPPED
+from mcpforge.models import NO_TEST_RESULT
 from mcpforge.validator import uv_sync
 
 TABLE = '[project]\nname = "x"\nversion = "0"\nrequires-python = ">=3.12"\n'
@@ -60,7 +60,7 @@ async def test_a_test_launch_that_is_refused_is_reported(project: Path) -> None:
 
     assert (result["import_ok"], result["valid"], result["tests_run"]) == (True, False, 0)
     assert "sandbox_apply: not permitted" in result["test_output"]
-    assert result["errors"] == [TESTS_STOPPED]
+    assert result["errors"] == [NO_TEST_RESULT]
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs a Mac")

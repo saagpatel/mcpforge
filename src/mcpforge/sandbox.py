@@ -8,7 +8,7 @@ run generated code without sandboxing. Controlled by environment:
 import os
 import site
 import sys
-from pathlib import Path, PurePath
+from pathlib import Path
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
@@ -65,30 +65,28 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     return [_SANDBOX_EXEC, "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
 
 
-_RUN_RUFF = (
-    "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); sys.path.append(sys.argv.pop(1)); "
-    "runpy.run_module('ruff', run_name='__main__', alter_sys=True)"
-)
+_RUN_RUFF = """\
+import pathlib, runpy, site, sys
+own, users = sys.argv[1:3]
+del sys.argv[1:3]
+sys.path.insert(0, own)
+if users and pathlib.Path(site.getusersitepackages()).is_absolute():
+    sys.path.append(site.getusersitepackages())
+runpy.run_module("ruff", run_name="__main__", alter_sys=True)
+"""
 
 
 def ruff_command(*args: str) -> list[str]:
     """Start the ruff installed with mcpforge; use it with ruff_env().
 
     -I: neither the current folder, nor the user's packages, nor a PYTHON* variable can run
-    code first. The folder mcpforge was imported from is passed on its own, so that a ruff
-    installed next to it is found. The user's packages come last, for `pip install --user -e`,
-    without running their .pth files; not if their path is relative to the current folder.
-    Which ruff program the module picks is its own choice."""
+    code first; -B writes no __pycache__. The folder mcpforge was imported from is passed on
+    its own, so that a ruff installed next to it is found. If the user's packages count here,
+    they come last, for `pip install --user -e`: at their usual place, without running their
+    .pth files. Which ruff program the module picks is its own choice."""
     own_folder = str(Path(__file__).resolve().parent.parent)
-    users = _users_packages() or own_folder
-    return [sys.executable, "-I", "-c", _RUN_RUFF, own_folder, users, *args]
-
-
-def _users_packages(kind: type[PurePath] = PurePath) -> str:
-    """The user's own packages, if there are any and their path is a full one."""
-    # os.path.isabs is not enough: on Windows with Python 3.12 it takes a path without a drive.
-    users = site.getusersitepackages() if site.ENABLE_USER_SITE else ""
-    return users if kind(users).is_absolute() else ""
+    users = "1" if site.ENABLE_USER_SITE else ""
+    return [sys.executable, "-I", "-B", "-c", _RUN_RUFF, own_folder, users, *args]
 
 
 # What ruff needs to find the user's own configuration, and to start. Everything else stays

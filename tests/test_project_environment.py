@@ -19,7 +19,7 @@ from click.testing import CliRunner
 from mcpforge import validator
 from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
-from mcpforge.models import TESTS_STOPPED
+from mcpforge.models import NO_TEST_RESULT
 from mcpforge.validator import (
     _matches,
     _python,
@@ -189,7 +189,7 @@ async def test_a_pytest_from_elsewhere_does_not_stand_in(tmp_path: Path, monkeyp
     assert result["import_ok"] is True
     assert result["valid"] is result["tests_ok"] is False
     assert result["environment"] == str(environment)
-    assert result["errors"] == [TESTS_STOPPED]
+    assert result["errors"] == [NO_TEST_RESULT]
     assert f"pytest is not installed in {environment}" in result["test_output"]
 
 
