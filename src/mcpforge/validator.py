@@ -12,12 +12,18 @@ import json
 import logging
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
 from mcpforge.repair import IMPORT_CHECK, lint_for_repair, split_import_report
-from mcpforge.sandbox import UV_RUN, sandboxed_command
+from mcpforge.sandbox import (
+    RUFF_MISSING,
+    UV_RUN,
+    ruff_command,
+    ruff_env,
+    ruff_is_missing,
+    sandboxed_command,
+)
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -42,28 +48,33 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
 
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
+    # The project's settings choose the rules, but must not make ruff write anything.
+    options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
-        # -P: without it, a ruff.py in the current folder would run instead of ruff.
         result = subprocess.run(
-            [sys.executable, "-P", "-m", "ruff", "check", "--output-format=json", str(file_path)],
+            # An absolute path cannot be read as an option. A link keeps its own name, which
+            # the project's rules can refer to.
+            ruff_command("check", *options, str(file_path.absolute())),
+            env=ruff_env(),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
     except subprocess.TimeoutExpired:
         return ["Lint check timed out after 30 seconds"]
     except OSError:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
+        return [RUFF_MISSING]
     if result.returncode == 0:
         return []
-    if "No module named ruff" in result.stderr:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
+    if ruff_is_missing(result.stderr):
+        return [RUFF_MISSING]
     try:
         violations = json.loads(result.stdout)
         return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
-    except (json.JSONDecodeError, KeyError):
+    except (ValueError, KeyError, TypeError):
         raw = (result.stdout or result.stderr).strip()
-        return [raw] if raw else []
+        return [raw or f"ruff exited with status {result.returncode}"]
 
 
 def check_packages(plan: ServerPlan) -> str | None:

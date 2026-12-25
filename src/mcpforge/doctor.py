@@ -12,15 +12,17 @@ from typing import Any
 
 from mcpforge.api_client import DEFAULT_MODEL
 from mcpforge.providers import DEFAULT_PROVIDER, list_provider_capabilities
+from mcpforge.sandbox import RUFF_MISSING, ruff_command, ruff_env, ruff_is_missing
 
 
-def _command_version(command: str, *args: str) -> dict[str, Any]:
+def _command_version(command: str, *args: str, env: dict[str, str] | None = None) -> dict[str, Any]:
     path = shutil.which(command)
     if not path:
         return {"name": command, "ok": False, "path": "", "version": "", "detail": "not found"}
     try:
         result = subprocess.run(
             [command, *args],
+            env=env,
             capture_output=True,
             text=True,
             timeout=10,
@@ -41,9 +43,11 @@ def _command_version(command: str, *args: str) -> dict[str, Any]:
 def _bundled_ruff() -> dict[str, Any]:
     """Check ruff the way validation runs it: from mcpforge's own environment, not PATH.
 
-    -P keeps a ruff.py in the current folder from running instead.
+    A ruff.py in the current folder does not run instead.
     """
-    result = _command_version(sys.executable, "-P", "-m", "ruff", "--version")
+    result = _command_version(*ruff_command("--version"), env=ruff_env())
+    if ruff_is_missing(result["detail"]):
+        result.update(version="", detail=RUFF_MISSING)
     return {**result, "name": "ruff"}
 
 

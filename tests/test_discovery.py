@@ -1,11 +1,13 @@
 """Tests for mcpforge discovery module."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
 from mcpforge.discovery import find_servers
+from mcpforge.utils import read_optional_json_object
 
 
 def _make_python_server(root: Path, name: str, tool_count: int = 2, has_tests: bool = True) -> Path:
@@ -64,15 +66,50 @@ class TestFindServers:
         servers = find_servers(tmp_path)
         assert servers == []
 
-    def test_rejects_non_object_mcp_servers_with_config_path(self, tmp_path):
-        server_dir = _make_python_server(tmp_path, "malformed")
-        config_path = server_dir / "config.json"
-        config_path.write_text('{"mcpServers": []}')
+    @pytest.mark.parametrize(
+        ("file", "content"),
+        [
+            ("config.json", b'{"mcpServers": []}'),
+            ("config.json", b"[1]"),
+            ("config.json", b"// a comment\n{}"),
+            ("config.json", b"\xff"),
+            ("config.json", b'{"a":' * 100_000),
+            ("server.py", b"\xff"),
+        ],
+    )
+    def test_an_unreadable_folder_does_not_hide_the_others(self, tmp_path, caplog, file, content):
+        _make_python_server(tmp_path, "good")
+        other = _make_python_server(tmp_path, "other")
+        (other / file).write_bytes(content)
 
-        with pytest.raises(ValueError) as exc_info:
-            find_servers(tmp_path)
-        assert str(config_path) in str(exc_info.value)
-        assert "mcpServers" in str(exc_info.value)
+        assert [server.name for server in find_servers(tmp_path)] == ["good"]
+        assert f"Skipped {other}: " in caplog.text
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+    def test_a_pipe_is_skipped_without_waiting(self, tmp_path):
+        _make_python_server(tmp_path, "good")
+        other = _make_python_server(tmp_path, "other")
+        (other / "config.json").unlink()
+        os.mkfifo(other / "config.json")
+
+        assert [server.name for server in find_servers(tmp_path)] == ["good"]
+
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="permissions don't apply"
+    )
+    @pytest.mark.parametrize("locked", ["other", "other/src", "other/src/server.ts"])
+    def test_a_locked_folder_does_not_hide_the_others(self, tmp_path, locked):
+        _make_python_server(tmp_path, "good")
+        other = _make_ts_server(tmp_path, "other")
+        mode = (tmp_path / locked).stat().st_mode
+        (tmp_path / locked).chmod(0)
+        try:
+            assert [server.name for server in find_servers(tmp_path)] == ["good"]
+            if locked == "other":
+                with pytest.raises(ValueError, match="Cannot read .*config.json"):
+                    read_optional_json_object(other / "config.json")
+        finally:
+            (tmp_path / locked).chmod(mode)
 
     def test_ignores_dir_without_server_file(self, tmp_path):
         d = tmp_path / "incomplete"
@@ -153,5 +190,8 @@ async def test_invalid_config_reports_file(tmp_path, monkeypatch, raw, tool, arg
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     async with Client(mcp) as client:
         result = await client.call_tool(tool, {argument: str(server)}, raise_on_error=False)
-    assert result.is_error
-    assert "config.json" in result.content[0].text
+    if tool == "inspect":
+        assert result.is_error and "config.json" in result.content[0].text
+    else:
+        assert result.data["servers"] == []
+        assert len(result.data["skipped"]) == 1 and "config.json" in result.data["skipped"][0]

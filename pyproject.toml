@@ -1,6 +1,6 @@
 [project]
 name = "fastmcp-builder"
-version = "0.4.0"
+version = "0.4.1"
 description = "Generate complete, runnable FastMCP 3.x MCP servers from plain-English descriptions"
 authors = [
     { name = "saagpatel" },
@@ -21,13 +21,14 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "anthropic>=0.87.0",
+    # anthropic 1 removed `temperature` from its message calls; api_client.py passes it.
+    "anthropic>=0.87.0,<1",
     "click>=8.1.0",
     "fastmcp>=3.4.10,<4",
     "jinja2>=3.1.6",
     # openai is a default dep: it backs --provider openai and --provider openrouter,
     # both eagerly imported at startup via src/mcpforge/providers.py.
-    "openai>=2.36.0",
+    "openai>=2.36.0,<4",
     "pydantic>=2.0.0",
     "rich>=15.0.0",
     "pyyaml>=6.0.3",

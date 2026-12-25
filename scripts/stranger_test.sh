@@ -5,8 +5,8 @@
 # everything else stays in the temp folder, which is deleted at the end.
 #
 # Usage: scripts/stranger_test.sh VERSION_OR_WHEEL_PATH
-#   scripts/stranger_test.sh 0.4.0
-#   scripts/stranger_test.sh dist/fastmcp_builder-0.4.0-py3-none-any.whl
+#   scripts/stranger_test.sh 0.4.1
+#   scripts/stranger_test.sh dist/fastmcp_builder-0.4.1-py3-none-any.whl
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
