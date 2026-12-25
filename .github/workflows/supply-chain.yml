@@ -4,9 +4,9 @@ name: Supply chain
 # read-only permissions and no publishing authority.
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
 
 permissions:
   contents: read

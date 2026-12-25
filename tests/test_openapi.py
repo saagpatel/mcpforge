@@ -9,6 +9,7 @@ from click.testing import CliRunner
 
 from mcpforge.cli import cli
 from mcpforge.openapi import load_spec, parse_openapi
+from mcpforge.writer import write_server, write_server_multi
 
 SAMPLE_SPEC: dict = {
     "openapi": "3.0.0",
@@ -401,3 +402,39 @@ def test_parse_openapi_rejects_non_string_method_key():
 def test_parse_openapi_rejects_non_positive_operation_limit(limit):
     with pytest.raises(ValueError, match="operation_limit must be a positive integer"):
         parse_openapi(SAMPLE_SPEC, operation_limit=limit)
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_cursor_parameters_generate_a_plain_project(tmp_path: Path, multi: bool) -> None:
+    """A cursor stays an ordinary parameter; it adds no files."""
+    operation = {
+        "operationId": "list_items",
+        "parameters": [{"name": "cursor", "in": "query", "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "ok"}},
+    }
+    plan = parse_openapi(
+        {
+            "openapi": "3.0.0",
+            "info": {"title": "Items", "version": "1"},
+            "paths": {"/items": {"get": operation}},
+        }
+    )
+    assert [param.name for param in plan.tools[0].params] == ["cursor"]
+    if multi:
+        files = {"server.py": "code", "tools/items.py": "code"}
+        write_server_multi(plan, files, "tests", tmp_path)
+    else:
+        write_server(plan, "code", "tests", tmp_path)
+    written = {
+        path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_file()
+    }
+    assert written == {
+        "server.py",
+        "test_server.py",
+        "pyproject.toml",
+        "README.md",
+        "config.json",
+        ".env.example",
+        "fastmcp.json",
+        *(["tools/items.py"] if multi else []),
+    }

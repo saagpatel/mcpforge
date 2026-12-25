@@ -156,21 +156,6 @@ Workspace paths are resolved against `MCPFORGE_WORKSPACE` and confined to it. Pr
 - **Scaffold without an LLM** — `mcpforge init` creates a minimal FastMCP server skeleton for local iteration
 - **MCP server mode** — `mcpforge-server` exposes generation, planning, validation, inspection, doctor, and discovery tools so AI assistants can build safely
 
-## Pagination contracts and failure semantics
-
-The [pagination contract docs](docs/pagination/README.md) describe adapter behavior,
-protocol-level list pagination, and observed traversal outcomes. Pagination
-incompleteness follows the shared [failure contract](docs/FAILURE-SEMANTICS.md).
-Run `mcpforge contracts fixtures` to compare all pagination and upstream failure
-fixtures across the supported runtimes. Regenerate or check the examples in the
-docs with `mcpforge contracts pagination-docs [--path DIR] [--check]` and
-`mcpforge contracts failure-docs [--path FILE] [--check]`. Paths default to
-`docs/pagination` and `docs/FAILURE-SEMANTICS.md` under the current directory.
-Installable example servers for each pattern ([cursor](examples/pagination/cursor-server/),
-[offset](examples/pagination/offset-server/),
-[page-token](examples/pagination/page_token-server/)) demonstrate pagination over
-stdio. Generate your own with `mcpforge contracts pagination-example PATTERN --output DIR`.
-
 ## More commands
 
 The PyPI distribution is `fastmcp-builder`; the installed commands are `mcpforge` and `mcpforge-server`. Beyond `generate`:
@@ -262,7 +247,7 @@ The `generate` command sends the user's description to Claude with a structured 
 
 ### Stack
 
-The current package version is 0.4.0, published to PyPI as `fastmcp-builder`. It keeps generated servers and every example on FastMCP 3.4.10 up to, but not including, 4. Version 0.3.4 added a `fastmcp-builder` console-script alias and corrected the registry metadata. Version 0.3.3 added `mcpforge demo`, the OpenRouter provider, and MCP Registry metadata. The project targets Python 3.12+ and FastMCP 3.x. The repository toolchain uses Python 3.12 and asks for uv 0.13.9 or newer (`pyproject.toml` accepts 0.13.0).
+The current package version is 0.4.0, a GitHub tag that was never published to PyPI. The package on PyPI is `fastmcp-builder`. It keeps generated servers and every example on FastMCP 3.4.10 up to, but not including, 4. Version 0.3.4 added a `fastmcp-builder` console-script alias and corrected the registry metadata. Version 0.3.3 added `mcpforge demo`, the OpenRouter provider, and MCP Registry metadata. The project targets Python 3.12+ and FastMCP 3.x. The repository toolchain uses Python 3.12 and asks for uv 0.13.9 or newer (`pyproject.toml` accepts 0.13.0).
 
 ### Known risks
 

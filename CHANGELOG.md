@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The failure and pagination contracts from 0.4.0: `mcpforge contracts` with
+  `pagination-example`, `pagination-docs`, `failure-docs` and `fixtures`, and the
+  `failure_contract` and `pagination` fields of a planned tool. Generated servers return
+  the plain upstream response again instead of the `status`, `failure` and `items`
+  envelope, also for OpenAPI operations with a cursor or page parameter.
+  This only affects you if you installed the v0.4.0 tag from GitHub. That version was
+  never published to PyPI. Servers you already generated keep working, because they
+  carry their own copy of the runtime. A saved plan with one of the two fields is
+  refused: remove both fields, or stay on the v0.4.0 tag, which doesn't have the
+  `.env` fix below. The contracts are planned for 0.5.0.
+
 ### Security
 
 - `mcpforge-server` and `fastmcp-builder` no longer take FastMCP options from a `.env`
