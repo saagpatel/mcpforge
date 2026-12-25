@@ -1,6 +1,7 @@
 """Updater: applies natural-language modification requests to existing MCP servers."""
 
 import json
+import os
 from pathlib import Path
 
 from mcpforge.api_client import AnthropicClient
@@ -23,8 +24,16 @@ async def update_server(
     if not server_py.exists():
         raise FileNotFoundError(f"No server.py found in {output_dir}")
 
-    server_code = server_py.read_text(encoding="utf-8")
     test_py = output_dir / "test_server.py"
+    for path in (server_py, test_py):
+        # What is read here goes to the model and into the .bak files.
+        if not Path(os.path.realpath(path)).is_relative_to(os.path.realpath(output_dir)):
+            raise ValueError(
+                f"{path} leads out of the project folder. "
+                "If it is a link, run the command on the real folder it points to."
+            )
+
+    server_code = server_py.read_text(encoding="utf-8")
     test_code = test_py.read_text(encoding="utf-8") if test_py.exists() else ""
 
     system_prompt = load_prompt("updater")

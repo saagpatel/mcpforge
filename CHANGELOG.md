@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
 - Self-heal and `update` replace a project's files and no longer write through links in it.
+  `update` refuses a `server.py` or `test_server.py` that is a link out of the project.
 
 ## [0.4.0] - 2026-12-24
 

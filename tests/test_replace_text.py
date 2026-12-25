@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -62,3 +63,30 @@ async def test_update_over_mcp_replaces_links_and_keeps_the_mode(tmp_path, monke
         await mcp_server.update(".", "change")
     assert {path.name for path in tmp_path.iterdir()} == {"server.py", "test_server.py"}
     assert (tmp_path / "server.py").stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize("linked", ["server.py", "test_server.py"])
+@pytest.mark.parametrize("over_mcp", [False, True])
+async def test_update_does_not_read_outside(tmp_path, monkeypatch, linked, over_mcp) -> None:
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    project, client = tmp_path / "project", AsyncMock()
+    project.mkdir()
+    (project / "server.py").write_text("x")
+    (tmp_path / "outside").write_text("made-up text")
+    (project / linked).unlink(missing_ok=True)
+    (project / linked).symlink_to(tmp_path / "outside")
+    before = sorted(project.iterdir())
+    if over_mcp:
+        with (
+            patch.object(mcp_server, "_get_client", return_value=client),
+            pytest.raises(ValueError, match=f"{linked} leads out of the project folder"),
+        ):
+            await mcp_server.update("project", "change")
+    else:
+        with patch("mcpforge.cli._create_cli_client", return_value=client):
+            args = ["update", str(project), "change", "--yes"]
+            result = await asyncio.to_thread(CliRunner().invoke, cli, args)
+        assert result.exit_code == 1
+        assert f"{linked} leads out of" in " ".join(result.output.split())
+    assert client.mock_calls == []
+    assert sorted(project.iterdir()) == before
