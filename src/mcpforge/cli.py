@@ -283,6 +283,8 @@ async def _run_generate(
                 task = progress.add_task("Refining plan...", total=None)
                 plan = await refine_plan(plan, feedback, client)
                 progress.remove_task(task)
+            if language == "python":
+                label_plan(plan)
             if keep_transport or plan.transport not in TRANSPORTS:
                 plan.transport = transport
             _display_plan(plan)
@@ -386,6 +388,8 @@ async def _run_generate(
                     task = progress.add_task("Attempting self-heal...", total=None)
                     fixed = await attempt_fix(main_code, result.errors, client)
                     if fixed:
+                        fixed = add_read_only_annotations(fixed, plan)
+                        _warn_label_conflicts([fixed])
                         (output_path / "server.py").write_text(fixed, encoding="utf-8")
                         progress.update(task, description="Re-validating after self-heal...")
                         result = await validate_server(
@@ -472,6 +476,8 @@ async def _run_generate(
                 task = progress.add_task("Attempting self-heal...", total=None)
                 fixed = await attempt_fix(server_code, result.errors, client)
                 if fixed:
+                    fixed = add_read_only_annotations(fixed, plan)
+                    _warn_label_conflicts([fixed])
                     (output_path / "server.py").write_text(fixed, encoding="utf-8")
                     progress.update(task, description="Re-validating after self-heal...")
                     result = await validate_server(

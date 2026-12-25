@@ -8,7 +8,12 @@ from unittest.mock import patch
 
 from rich.console import Console
 
-from mcpforge.labels import add_read_only_annotations, find_label_conflicts, label_plan
+from mcpforge.labels import (
+    add_read_only_annotations,
+    find_label_conflicts,
+    label_plan,
+    looks_read_only,
+)
 from mcpforge.models import ServerPlan, ToolDef
 
 
@@ -90,7 +95,7 @@ def test_annotations_are_added_once_and_only_where_labelled() -> None:
     assert out.count('"readOnlyHint": True') == 4
     both = '{"readOnlyHint": True, "destructiveHint": False}'
     assert f"@mcp.tool(annotations={both})\nasync def list_files" in out
-    assert '@mcp.tool(name="get_info", annotations=' in out
+    assert "@mcp.tool(name='get_info', annotations=" in out
     assert "@mcp.tool\nasync def delete_file" in out
     assert add_read_only_annotations(out, server_plan) == out
 
@@ -198,6 +203,60 @@ def test_generate_labels_the_reading_tool_and_stays_quiet_when_clean(tmp_path: P
 def test_generate_names_a_labelled_tool_with_a_hidden_write(tmp_path: Path) -> None:
     _, shown = run_generate(tmp_path, 'Path("listing.log").write_text("x")')
     assert "Label mismatch" in shown and "list_files" in shown and "write_text" in shown
+
+
+def test_multiline_decorators_and_odd_line_breaks_stay_valid() -> None:
+    source = (
+        "from fastmcp import FastMCP\n"
+        "# odd \u2028 \x0c \x85 breaks in a comment\n"
+        "mcp = FastMCP('x')\n\n\n"
+        "@mcp.tool(\n    name='a',\n)\nasync def a() -> dict:\n    return {}\n\n\n"
+        "@mcp.tool  # keep\r\nasync def b() -> dict:\r\n    return {}\r\n"
+    )
+    out = add_read_only_annotations(
+        source, plan(tool("a", read_only_hint=True), tool("b", read_only_hint=True))
+    )
+    compile(out, "x", "exec")
+    assert out.count("readOnlyHint") == 2 and "name='a', annotations=" in out
+
+
+def test_name_guess_is_cautious() -> None:
+    names = {
+        "get_and_clear_queue": False,
+        "find_or_make": False,
+        "get_and_increment": False,
+        "read_and_archive": False,
+        "query_sql": False,
+        "list_append": False,
+        "get_settings": True,
+        "get_address": True,
+        "list_posts": True,
+        "search_dataset": True,
+    }
+    for name, expected in names.items():
+        assert looks_read_only(tool(name)) is expected, name
+    assert looks_read_only(tool("delete_user", method="GET")) is False
+    assert looks_read_only(tool("get_user", method="GET")) is True
+
+
+def test_more_write_forms_and_helpers_are_found() -> None:
+    cases = {
+        "path_open": 'Path(p).open("w")',
+        "async_post": "await client.post(u)",
+        "fstring_sql": 'conn.execute(f"INSERT INTO t VALUES ({x})")',
+        "copytree": "shutil.copytree(a, b)",
+        "check_output": "subprocess.check_output(['x'])",
+        "bare_remove": "remove(p)",
+        "helper": "_save(p)",
+    }
+    for label, code in cases.items():
+        source = (
+            "from os import remove\n\n"
+            "def _save(p):\n    open(p, 'w').write('x')\n\n"
+            "@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))\n"
+            f"async def {label}(p, u, a, b, conn, x):\n    {code}\n"
+        )
+        assert [n for n, _ in find_label_conflicts(source)] == [label], label
 
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "file-reader-server" / "server.py"
