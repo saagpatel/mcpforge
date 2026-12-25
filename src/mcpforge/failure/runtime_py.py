@@ -35,7 +35,7 @@ def _failure_kind(error):
     return "cancelled" if isinstance(error, asyncio.CancelledError) else "upstream_error"
 
 
-def _observe_late_cleanup(task):
+def _observe(task):
     _LATE_CLEANUPS.discard(task)
     if not task.cancelled():
         task.exception()
@@ -103,128 +103,178 @@ def _valid(value, schema):
     return True
 
 
-async def call_operation(operation, contract, timeout_s, response_schema=None):
-    """Run an async callable or iterator; cancellation propagates after cleanup."""
-    items = []
-    stopped = False
-    finalizing = False
-    stepping = False
-    loop = asyncio.get_running_loop()
-    timeout = None if timeout_s is None else max(0, timeout_s)
-    deadline = None if timeout is None else loop.time() + timeout
-    # Resolved with the kind of the first failure, before the stream is closed, so
-    # that nothing which happens during cleanup can replace it.
-    failure = loop.create_future()
+class _Call:
+    """The state of one call. docs/FAILURE-SEMANTICS.md has the table it follows.
 
-    def fail(kind):
-        if not stopped and not failure.done():
-            failure.set_result(kind)
+    Only accept(), finish(), fail() and cancel() change the result, and only while
+    the call is open. fail() and cancel() close it and let go of the item buffer.
+    """
 
-    async def run():
-        nonlocal finalizing, stepping
+    def __init__(self, contract, schema, timeout):
+        self.loop = asyncio.get_running_loop()
+        self.contract = contract
+        self.schema = schema
+        self.deadline = None if timeout is None else self.loop.time() + timeout
+        self.closed = self.loop.create_future()
+        self.items = []
+        self.outcome = None
+        self.control = None
+        self.cancelled = False
+        self.stepping = False
+        self.cleaning = False
+
+    def late(self):
+        # Work that never suspends can starve the timer that watches the deadline.
+        return self.deadline is not None and self.loop.time() >= self.deadline
+
+    def accept(self, value):
+        """Take a value that arrived in time; return whether the call is still open."""
+        if self.finish():
+            if self.schema is not None and not _valid(value, self.schema):
+                self.fail("malformed")
+            else:
+                self.items.append(value)
+        return not self.closed.done()
+
+    def finish(self):
+        """Take the end of the stream or of its cleanup, if it is in time."""
+        if self.late():
+            self.fail("timeout")
+        return not self.closed.done()
+
+    def fail(self, kind):
+        """Record the first failure. After the deadline that is always the timeout."""
+        if self.closed.done():
+            return
+        kind = "timeout" if self.late() else kind
+        if kind == "cancelled":
+            self.cancel()
+            return
+        self.outcome = resolve_failure(self.contract, kind, bool(self.items), _DETAILS[kind])
+        partial = self.outcome["failure"]["partial_result"]
+        self.outcome["items"] = self.items if partial else []
+        self.items = None
+        self.closed.set_result(None)
+
+    def fail_with(self, error):
+        if isinstance(error, (Exception, asyncio.CancelledError)):
+            self.fail(_failure_kind(error))
+        else:
+            # GeneratorExit and the like unwind the caller; they are no outcome.
+            self.control = self.control or error
+            self.discard()
+
+    def cancel(self):
+        """Cancellation replaces an earlier failure and never returns items."""
+        self.cancelled = True
+        self.discard()
+
+    def discard(self):
+        self.items = self.outcome = None
+        if not self.closed.done():
+            self.closed.set_result(None)
+
+
+async def _run_operation(operation, call):
+    try:
         value = operation() if callable(operation) else operation
         if inspect.isawaitable(value):
             value = await value
-        if hasattr(value, "__aiter__"):
-            iterator = value.__aiter__()
-            yielded_at = loop.time()
-            try:
-                while not stopped:
-                    stepping = True
-                    try:
-                        item = await anext(iterator)
-                    except StopAsyncIteration:
-                        break
-                    finally:
-                        stepping = False
-                    if stopped:
-                        break
-                    now = loop.time()
-                    if deadline is not None and now >= deadline:
-                        # Ready items can starve the timer that watches the deadline.
-                        fail("timeout")
-                        break
-                    if response_schema is not None and not _valid(item, response_schema):
-                        fail("malformed")
-                        break
-                    items.append(item)
-                    if now - yielded_at >= _YIELD_EVERY_S:
-                        # Let the timer and caller cancellation run.
-                        await asyncio.sleep(0)
-                        yielded_at = loop.time()
-            except (Exception, asyncio.CancelledError) as error:
-                fail(_failure_kind(error))
-                raise
-            finally:
-                finalizing = True
-                close = getattr(iterator, "aclose", None)
-                if close is not None:
-                    # Consume and close in the same task/Context so generator
-                    # finalizers can reset ContextVar tokens created on entry.
-                    await close()
-        elif not stopped:
-            if response_schema is not None and not _valid(value, response_schema):
-                fail("malformed")
-            else:
-                items.append(value)
+        if not hasattr(value, "__aiter__"):
+            call.accept(value)
+            return
+        iterator = value.__aiter__()
+        try:
+            yielded_at = call.loop.time()
+            while not call.closed.done():
+                call.stepping = True
+                try:
+                    item = await anext(iterator)
+                except StopAsyncIteration:
+                    call.finish()
+                    break
+                finally:
+                    call.stepping = False
+                call.accept(item)
+                # This frame lives as long as the cleanup; it must not keep an item.
+                item = None
+                if call.loop.time() - yielded_at >= _YIELD_EVERY_S:
+                    # Let the timer and caller cancellation run.
+                    await asyncio.sleep(0)
+                    yielded_at = call.loop.time()
+        except BaseException as error:
+            call.fail_with(error)
+            raise
+        finally:
+            call.cleaning = True
+            close = getattr(iterator, "aclose", None)
+            if close is not None:
+                # Consume and close in the same task/Context so generator
+                # finalizers can reset ContextVar tokens created on entry.
+                await close()
+        call.finish()
+    except BaseException as error:
+        call.fail_with(error)
+        raise
 
+
+async def call_operation(operation, contract, timeout_s, response_schema=None):
+    """Run an async callable or iterator; cancellation propagates after cleanup."""
+    timeout = None if timeout_s is None else max(0, timeout_s)
+    call = _Call(contract, response_schema, timeout)
     # Own the task separately: wait_for can replace caller cancellation with an
     # exception raised by the operation's finalizer, or accept a late result if
     # the operation suppresses cancellation.
-    task = asyncio.create_task(run())
-    caller_cancelled = False
-    kind = None
+    task = asyncio.create_task(_run_operation(operation, call))
 
     async def settle():
         """Wait for the task within the budget, remembering caller cancellation."""
-        nonlocal caller_cancelled
         waiter = asyncio.ensure_future(asyncio.wait({task}, timeout=CLEANUP_GRACE_S))
         while not waiter.done():
             try:
                 await asyncio.shield(waiter)
             except asyncio.CancelledError:
-                caller_cancelled = True
+                call.cancel()
 
     try:
-        done, _ = await asyncio.wait(
-            {task, failure}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+        await asyncio.wait(
+            {task, call.closed}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
         )
-        if not done:
-            kind = "timeout"
-    except asyncio.CancelledError:
-        caller_cancelled = True
-    if failure.done():
-        kind = failure.result()
-    stopped = True
-    detail = ""
-    if not task.done():
-        if stepping and not finalizing:
-            # A generator step may already be running its own finalizer (natural
-            # exhaustion or an error inside anext); cancelling now would interrupt
-            # that cleanup. Give the step a bounded grace to settle first.
-            await settle()
-        # Let an active finalizer finish in its owning task: never cancel it.
-        if not finalizing and not task.done():
-            task.cancel()
         if not task.done():
-            await settle()
+            call.fail("timeout")
+    except asyncio.CancelledError:
+        call.cancel()
+    if call.stepping and not task.done():
+        # A generator step may already be running its own finalizer (natural
+        # exhaustion or an error inside anext); cancelling now would interrupt
+        # that cleanup. Give the step a bounded grace to settle first.
+        await settle()
     if not task.done():
+        # An active finalizer finishes in its owning task: never cancel it.
+        if not call.cleaning:
+            task.cancel()
+        await settle()
+
+    released_early = not task.done()
+    if released_early:
         # Cleanup outlived its budget. Release the caller, but keep the task alive
         # so it can finish, and observe its eventual result.
         _LATE_CLEANUPS.add(task)
-        task.add_done_callback(_observe_late_cleanup)
-        detail = "; cleanup_timed_out"
-    elif task.cancelled():
-        kind = kind or "cancelled"
-    elif task.exception() is not None:
-        kind = kind or _failure_kind(task.exception())
-    if caller_cancelled or kind == "cancelled":
+        task.add_done_callback(_observe)
+    else:
+        _observe(task)
+    # A late task still refers to the call, so take the results away from it.
+    outcome, control = call.outcome, call.control
+    call.outcome = call.control = None
+    if call.cancelled:
         raise asyncio.CancelledError
-    if kind is None:
-        return {"status": "complete", "failure": None, "items": items}
-    result = resolve_failure(contract, kind, bool(items), _DETAILS[kind] + detail)
-    result["items"] = list(items) if result["failure"]["partial_result"] else []
-    return result
+    if control is not None:
+        raise control
+    if outcome is None:
+        return {"status": "complete", "failure": None, "items": call.items}
+    if released_early:
+        outcome["failure"]["detail"] += "; cleanup_timed_out"
+    return outcome
 
 
 async def call_upstream(upstream, contract, timeout_s, response_schema=None):

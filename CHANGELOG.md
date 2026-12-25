@@ -18,14 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `failure_runtime.py` reports an operation's malformed JSON as `malformed`, which is
   never retryable, and its own `TimeoutError` as `timeout`. Both were `upstream_error`.
-- A stream whose items are always ready now stops at its deadline and can be cancelled.
+- Values, items and the end of a stream that arrive after the deadline no longer count,
+  also when the operation held the event loop. A stream whose items are always ready
+  stops at its deadline and can be cancelled.
 - Cleanup that doesn't finish no longer holds a call that failed, timed out or was
   cancelled. The call returns after a limited wait, its detail says `cleanup_timed_out`,
-  and the cleanup goes on in the background.
-- An error or a timeout during cleanup no longer replaces the failure that came first.
-  Malformed data could turn into a retryable `upstream_error` that way.
-- The TypeScript runtime used by the contract fixtures has the same fixes where it was
-  affected.
+  and the cleanup goes on in the background without keeping the items in memory.
+- An error or a timeout while the runtime closes a stream no longer replaces the failure
+  that came first. Malformed data could turn into a retryable `upstream_error` that way.
+  An error from a generator's own `finally` or `async with` can still replace the
+  generator's earlier error.
+- The TypeScript runtime used by the contract fixtures follows the same rules. It no
+  longer aborts the operation's signal while a stream is being closed, and accepts
+  `Infinity` for no deadline.
 
 ## [0.4.0] - 2026-12-24
 
