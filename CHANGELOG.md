@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
   instead of `Remote MCP Ready`.
 - `--openapi-limit` must be at least 1.
+- Python validation chooses one environment and runs the import check and the tests with
+  its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
+  reported; a `pytest` from elsewhere on `PATH` could run before. The result names the
+  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps, and
+  a file named in `UV_ENV_FILE` is no longer read: export those variables instead.
 
 ### Security
 
@@ -49,11 +54,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
-  set. The import check and the tests ignore the two as well.
+- The MCP server's `validate` tool finds the environment of a uv workspace member and one
+  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
+- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
-- The MCP server's `validate` also returns the `errors` when validation ran.
+- The MCP server's `validate` also returns the `errors` when validation ran, and answers
+  `not_run` for a folder without a server instead of failing.
 
 ## [0.4.0] - 2026-12-24
 

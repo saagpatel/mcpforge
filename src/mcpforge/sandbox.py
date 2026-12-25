@@ -12,13 +12,6 @@ from pathlib import Path
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
 
-# uv needs a cache it can write to even when it installs nothing. Sandboxed commands get one
-# inside the project, so the sandbox does not have to open the user's own cache, wherever uv
-# keeps it. The project is the working directory of every sandboxed command. Not in .venv:
-# that folder can be a link, or belong to another environment setting.
-UV_RUN = ("uv", "run", "--no-sync", "--cache-dir", ".uv-cache")
-
-
 # macOS seatbelt profile: deny-default, allow only what's needed.
 # The output directory is a parameter, so a quote in its name cannot add rules.
 def _build_seatbelt_profile() -> str:
@@ -51,7 +44,7 @@ def _build_seatbelt_profile() -> str:
 """
 
 
-# By full path: another program of this name on PATH would run the step without a sandbox.
+# By full path: the PATH of the sandboxed step begins with the project environment's folder.
 _SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 
 

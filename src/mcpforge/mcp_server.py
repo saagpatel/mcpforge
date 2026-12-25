@@ -40,7 +40,6 @@ from mcpforge.writer import (
 # this server to the network. Real environment variables, FASTMCP_ENV_FILE too, still count.
 _chosen_env_file = os.environ.get("FASTMCP_ENV_FILE")
 os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
-
 try:
     from fastmcp import FastMCP
     from fastmcp.exceptions import ToolError
@@ -275,18 +274,15 @@ async def validate(server_path: str) -> dict:
     A Python project needs its dependencies installed first (`uv sync` in its folder).
     """
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
-    if (out_dir / "src" / "server.ts").exists() and not (out_dir / "server.py").exists():
-        result = await validate_server_ts(out_dir)
-    elif (out_dir / ".venv").is_dir():
-        result = await validate_server(out_dir)
+    if not (out_dir / "server.py").exists():
+        if (out_dir / "src" / "server.ts").exists():
+            result = await validate_server_ts(out_dir)
+        else:
+            missing = f"No server.py or src/server.ts found in {out_dir}"
+            result = ValidationNotRunResult(errors=[missing])
     else:
-        # Installing runs the project's build code outside the sandbox, so not from here.
-        result = ValidationNotRunResult(
-            errors=[
-                "The project's dependencies are not installed. Installing can run code from "
-                "the project: review it, run `uv sync` in its folder, then validate again."
-            ]
-        )
+        # No install: that runs the project's build code outside the sandbox.
+        result = await validate_server(out_dir)
     response = {
         "valid": _validation_passed(result),
         "structurally_valid": result.is_valid,
@@ -297,6 +293,7 @@ async def validate(server_path: str) -> dict:
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
         "errors": result.errors,
+        "environment": result.environment,
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run")

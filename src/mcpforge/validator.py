@@ -13,10 +13,13 @@ import logging
 import os
 import re
 import subprocess
+import sys
+import tomllib
+from fnmatch import fnmatchcase
 from pathlib import Path
 
-from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import UV_RUN, ruff_command, ruff_env, sandboxed_command
+from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationNotRunResult, ValidationResult
+from mcpforge.sandbox import ruff_command, ruff_env, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -84,12 +87,110 @@ def check_packages(plan: ServerPlan) -> str | None:
     return None
 
 
-# uv settings that would make uv work on another project than the one it is started in.
+def _tables(folder: Path) -> tuple[bool, dict[str, list[str]] | None]:
+    """Of the folder's pyproject.toml: has it a [project], and its [tool.uv.workspace]."""
+    path = folder / "pyproject.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        workspace = data.get("tool", {}).get("uv", {}).get("workspace")
+        lists = [] if workspace is None else [workspace.get(k, []) for k in ("members", "exclude")]
+        if not all(isinstance(x, list) and all(isinstance(e, str) for e in x) for x in lists):
+            raise ValueError("workspace members and exclude have to be lists of strings")
+    except (OSError, ValueError, AttributeError, RecursionError) as exc:
+        raise ValueError(f"Cannot read {path}: {exc}") from exc
+    return "project" in data, workspace
+
+
+def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    """Glob match by path part, where ** stands for any number of parts, also none."""
+    # row[n]: do the first n parts of the pattern match the path read so far?
+    row = [True]
+    for glob in pattern:
+        row.append(row[-1] and glob == "**")
+    for part in parts:
+        new = [False]
+        for n, glob in enumerate(pattern):
+            new.append(new[n] or row[n + 1] if glob == "**" else row[n] and fnmatchcase(part, glob))
+        row = new
+    return row[-1]
+
+
+def _project_root(folder: Path) -> Path | None:
+    """The nearest project, or the uv workspace that lists it as a member."""
+    projects = [path for path in (folder, *folder.parents) if (path / "pyproject.toml").is_file()]
+    # uv takes only a folder with a [project] and without a workspace of its own as a member.
+    if len(projects) > 1 and _tables(projects[0]) == (True, None):
+        workspace = _tables(projects[1])[1] or {}
+        parts = projects[0].relative_to(projects[1]).parts
+
+        def listed(key: str) -> bool:
+            return any(_matches(parts, Path(entry).parts) for entry in workspace.get(key, []))
+
+        if listed("members") and not listed("exclude"):
+            return projects[1]
+    return projects[0] if projects else None
+
+
+def _python(environment: Path) -> Path:
+    """The interpreter: of a virtual environment, or else of a plain installation."""
+    names = ("bin/python", "bin/python3")
+    if sys.platform == "win32":
+        names = ("Scripts/python.exe", "python.exe")
+    return next(
+        (path for name in names if (path := environment / name).is_file()), environment / names[0]
+    )
+
+
+def project_environment(output_dir: Path) -> Path:
+    """Choose the environment that the import check and the tests run in.
+
+    This is mcpforge's own rule. The first that applies counts, and nothing else is tried:
+    1. UV_PROJECT_ENVIRONMENT, relative to the project or the workspace that lists it.
+    2. .venv in the project or in that workspace.
+    3. Without any pyproject.toml: the active VIRTUAL_ENV, else .venv in the folder itself.
+    Starts nothing. Raises ValueError, saying where it looked, if no environment is there."""
+    folder = output_dir.resolve()
+    root = _project_root(folder)
+    named = os.environ.get("UV_PROJECT_ENVIRONMENT")
+    active = os.environ.get("VIRTUAL_ENV") if root is None else None
+    environment = (root or folder) / (named or active or ".venv")
+    python = _python(environment)
+    # The setting can also name a plain Python installation, as in a container.
+    marked = named or (environment / "pyvenv.cfg").is_file()
+    if marked and python.is_file() and os.access(python, os.X_OK):
+        return environment
+    raise ValueError(
+        f"No installed Python environment in {environment}. "
+        + (
+            "Create one there with the server's dependencies, or activate yours."
+            if root is None
+            else "Installing can run code from the project: review it, run `uv sync` in its "
+            "folder, then validate again. "
+            + (
+                "UV_PROJECT_ENVIRONMENT names this folder."
+                if named
+                else "For an environment that is elsewhere, set UV_PROJECT_ENVIRONMENT."
+            )
+        )
+    )
+
+
+def _environment_variables(environment: Path) -> dict[str, str]:
+    """What activating the environment sets. Without PYTHONPATH and PYTHONHOME, which would
+    bring in modules that the project does not have."""
+    dropped = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"}
+    kept = {k: v for k, v in os.environ.items() if k not in dropped}
+    folders = [_python(environment).parent]
+    if folders == [environment]:  # a plain installation on Windows
+        folders.append(environment / "Scripts")
+    kept["PATH"] = os.pathsep.join([*map(str, folders), kept.get("PATH", os.defpath)])
+    if (environment / "pyvenv.cfg").is_file():
+        kept["VIRTUAL_ENV"] = str(environment)
+    return kept
+
+
+# uv settings that would make `uv sync` install another project than the one it is started in.
 _OTHER_PROJECT = {"UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"}
-
-
-def _uv_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in _OTHER_PROJECT}
 
 
 async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | None:
@@ -109,7 +210,7 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
             "uv",
             "sync",
             cwd=output_dir.resolve(),
-            env=_uv_env(),
+            env={k: v for k, v in os.environ.items() if k not in _OTHER_PROJECT},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -132,26 +233,27 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
 
 
 _NOT_STARTED = "Could not start"
+_NO_PYTEST = "pytest is not installed in"
 
 
-async def check_import(output_dir: Path) -> tuple[bool, str]:
-    """Attempt to import the generated server module using uv run.
+async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
+    """Attempt to import the generated server module with the environment's Python.
 
     The command is wrapped with sandbox-exec on macOS to restrict
     network access and filesystem writes outside the output directory.
     """
-    base_cmd = [*UV_RUN, "python", "-c", "from server import mcp"]
+    base_cmd = [str(_python(environment)), "-c", "from server import mcp"]
     cmd = sandboxed_command(base_cmd, output_dir)
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=output_dir.resolve(),
-            env=_uv_env(),
+            env=_environment_variables(environment),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
     except OSError as exc:
-        return False, f"{_NOT_STARTED} {cmd[0]}: {exc}"
+        return False, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
         if proc.returncode == 0:
@@ -163,7 +265,26 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
         return False, "Import check timed out after 30 seconds"
 
 
-async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
+# Runs the pytest that is installed, not a pytest.py of the project. `python -m pytest` looks in
+# the project folder first, and an editable project can be on the module path as well. So: no
+# current folder, the standard library first for the imports here, then pytest's own folder.
+_RUN_PYTEST = """\
+import os, sys
+library = os.path.dirname(os.__file__)
+standard = [p for p in sys.path if p in (library, os.path.join(library, "lib-dynload"))]
+sys.path[:] = standard + [p for p in sys.path if p and p not in standard]
+import runpy
+from importlib import metadata
+try:
+    folder = str(metadata.distribution("pytest").locate_file(""))
+except metadata.PackageNotFoundError:
+    sys.exit("No module named pytest")
+sys.path.insert(len(standard), folder)
+runpy.run_module("pytest", run_name="__main__", alter_sys=True)
+"""
+
+
+async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int, str]:
     """Run pytest on the generated test_server.py.
 
     The command is wrapped with sandbox-exec on macOS to restrict
@@ -172,23 +293,29 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    base_cmd = [*UV_RUN, "pytest", "test_server.py", "-v", "--tb=short"]
+    python = str(_python(environment))
+    base_cmd = [python, "-c", _RUN_PYTEST, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=output_dir.resolve(),
-            env=_uv_env(),
+            env=_environment_variables(environment),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
     except OSError as exc:
-        return False, 0, 0, f"{_NOT_STARTED} {cmd[0]}: {exc}"
+        return False, 0, 0, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
         output = stdout.decode(errors="replace")
         if proc.returncode and not output.strip():
             output = f"pytest exited with status {proc.returncode}"
+        if proc.returncode and output.strip().endswith("No module named pytest"):
+            output = (
+                f"{_NO_PYTEST} {environment}. Add it to the project's "
+                "development dependencies and run `uv sync` in its folder."
+            )
         plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
         summaries = re.findall(r"^(?:=+ )?(\d+ [^\n]+?) in [\d.]+s\b", plain_output, re.MULTILINE)
         summary = summaries[-1] if summaries else ""
@@ -289,7 +416,13 @@ async def validate_server(
     When strict=True, lint errors halt validation (no import check or tests).
     """
     server_py = output_dir / "server.py"
-    code = server_py.read_text(encoding="utf-8")
+    try:
+        code = server_py.read_text(encoding="utf-8")
+        environment = None if skip_execution else project_environment(output_dir)
+    except FileNotFoundError:
+        return ValidationNotRunResult(errors=[f"No server.py found in {output_dir}"])
+    except ValueError as exc:
+        return ValidationNotRunResult(errors=[str(exc)])
     errors: list[str] = []
 
     # Layer 1: Syntax
@@ -323,7 +456,7 @@ async def validate_server(
         )
 
     # Early return when execution is disabled (--no-execute)
-    if skip_execution:
+    if environment is None:
         return ValidationResult(
             syntax_ok=True,
             lint_errors=lint_errors,
@@ -332,7 +465,7 @@ async def validate_server(
         )
 
     # Layer 3: Import check
-    import_ok, import_error = await check_import(output_dir)
+    import_ok, import_error = await check_import(output_dir, environment)
     if not import_ok:
         if import_error:
             errors.append(import_error)
@@ -341,11 +474,12 @@ async def validate_server(
             lint_errors=lint_errors,
             import_ok=False,
             errors=errors,
+            environment=str(environment),
         )
 
     # Layer 4: Tests
-    tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir)
-    if test_output.startswith(_NOT_STARTED):
+    tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
+    if test_output.startswith((_NO_PYTEST, _NOT_STARTED)):
         errors.append(test_output)
 
     return ValidationResult(
@@ -357,4 +491,5 @@ async def validate_server(
         tests_failed=tests_failed,
         test_output=test_output,
         errors=errors,
+        environment=str(environment),
     )

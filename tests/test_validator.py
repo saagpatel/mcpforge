@@ -1,12 +1,15 @@
 """Tests for mcpforge validator module."""
 
 import subprocess
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from mcpforge.models import KNOWN_PACKAGES, PromptDef, ResourceDef, ServerPlan, ToolDef
 from mcpforge.validator import (
+    _RUN_PYTEST,
+    _python,
     check_import,
     check_lint,
     check_packages,
@@ -21,6 +24,14 @@ from mcpforge.validator import (
 VALID_SERVER = 'from fastmcp import FastMCP\n\nmcp = FastMCP("Test")\n'
 SYNTAX_ERROR = "from fastmcp import FastMCP\nmcp = FastMCP('Test'\n"  # unclosed paren
 LINT_ERROR = "import os\nfrom fastmcp import FastMCP\n\nmcp = FastMCP('Test')\n"  # unused import
+
+ENVIRONMENT = Path("environment")
+PYTHON = str(_python(ENVIRONMENT))
+
+
+@pytest.fixture(autouse=True)
+def _environment_is_installed(monkeypatch) -> None:
+    monkeypatch.setattr("mcpforge.validator.project_environment", lambda folder: ENVIRONMENT)
 
 
 def make_plan(external_packages: list[str] | None = None) -> ServerPlan:
@@ -290,18 +301,17 @@ class TestCheckImport:
     async def test_subprocess_success_returns_true(self, tmp_path):
         proc = FakeProcess(returncode=0)
         with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
-            ok, error = await check_import(tmp_path)
+            ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is True
         assert error == ""
         args = mock_exec.call_args.args
-        uv_index = args.index("uv")
-        assert args[uv_index : uv_index + 3] == ("uv", "run", "--no-sync")
+        assert args[args.index(PYTHON) + 1] == "-c"
 
     async def test_subprocess_failure_returns_stderr(self, tmp_path):
         proc = FakeProcess(returncode=1, stderr=b"ModuleNotFoundError: fastmcp")
         with patch("asyncio.create_subprocess_exec", return_value=proc):
-            ok, error = await check_import(tmp_path)
+            ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is False
         assert error == "ModuleNotFoundError: fastmcp"
@@ -309,7 +319,7 @@ class TestCheckImport:
     async def test_timeout_kills_process_and_returns_message(self, tmp_path):
         proc = FakeProcess(timeout=True)
         with patch("asyncio.create_subprocess_exec", return_value=proc):
-            ok, error = await check_import(tmp_path)
+            ok, error = await check_import(tmp_path, ENVIRONMENT)
 
         assert ok is False
         assert error == "Import check timed out after 30 seconds"
@@ -322,26 +332,26 @@ class TestRunTests:
         output = b"\x1b[32m=== \x1b[1m1 passed\x1b[0m\x1b[32m in 0.01s ===\x1b[0m\n"
         proc = FakeProcess(returncode=0, stdout=output)
         with patch("asyncio.create_subprocess_exec", return_value=proc):
-            assert await run_tests(tmp_path) == (True, 1, 0, output.decode())
+            assert await run_tests(tmp_path, ENVIRONMENT) == (True, 1, 0, output.decode())
 
     async def test_parses_passed_and_failed_counts(self, tmp_path):
         output = b"test_a PASSED\ntest_b FAILED\n=== 3 passed, 2 failed in 0.04s ==="
         proc = FakeProcess(returncode=1, stdout=output)
         with patch("asyncio.create_subprocess_exec", return_value=proc) as mock_exec:
-            passed, tests_run, tests_failed, test_output = await run_tests(tmp_path)
+            passed, tests_run, tests_failed, test_output = await run_tests(tmp_path, ENVIRONMENT)
 
         assert passed is False
         assert tests_run == 5
         assert tests_failed == 2
         assert "3 passed, 2 failed" in test_output
         args = mock_exec.call_args.args
-        uv_index = args.index("uv")
-        assert args[uv_index : uv_index + 3] == ("uv", "run", "--no-sync")
+        start = args.index(PYTHON)
+        assert args[start + 1 : start + 4] == ("-c", _RUN_PYTEST, "test_server.py")
 
     async def test_timeout_kills_process_and_returns_message(self, tmp_path):
         proc = FakeProcess(timeout=True)
         with patch("asyncio.create_subprocess_exec", return_value=proc):
-            passed, tests_run, tests_failed, output = await run_tests(tmp_path)
+            passed, tests_run, tests_failed, output = await run_tests(tmp_path, ENVIRONMENT)
 
         assert passed is False
         assert tests_run == 0
@@ -675,7 +685,6 @@ async def test_validate_failed_pytest_verdict(tmp_path, monkeypatch, output, exp
 
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     (tmp_path / "server.py").write_text(VALID_SERVER)
-    (tmp_path / ".venv").mkdir()
     proc = FakeProcess(returncode=1, stdout=output)
     with (
         patch("mcpforge.validator.check_lint", return_value=[]),
