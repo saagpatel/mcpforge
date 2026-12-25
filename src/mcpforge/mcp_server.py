@@ -27,7 +27,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links
-from mcpforge.validator import NO_PYTEST, uv_sync, validate_server
+from mcpforge.validator import NO_PYTEST, entry_point, sync_project, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     check_output_dir,
@@ -261,7 +261,7 @@ async def update(
     refuse_links(out_dir)
     (out_dir / "server.py").write_text(server_code, encoding="utf-8")
     (out_dir / "test_server.py").write_text(test_code, encoding="utf-8")
-    sync_err = await uv_sync(out_dir)
+    sync_err = await sync_project(out_dir)
     result = (
         ValidationNotRunResult(errors=[sync_err]) if sync_err else await validate_server(out_dir)
     )
@@ -286,18 +286,13 @@ async def validate(server_path: str) -> dict:
     A Python project needs its dependencies installed first (`uv sync` in its folder).
     """
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
-    if (out_dir / "src" / "server.ts").exists() and not (out_dir / "server.py").exists():
-        result = await validate_server_ts(out_dir)
-    elif (out_dir / ".venv").is_dir():
-        result = await validate_server(out_dir)
+    try:
+        typescript = entry_point(out_dir).suffix == ".ts"
+    except ValueError as exc:
+        result = ValidationNotRunResult(errors=[str(exc)])
     else:
-        # Installing runs the project's build code outside the sandbox, so not from here.
-        result = ValidationNotRunResult(
-            errors=[
-                "The project's dependencies are not installed. Installing can run code from "
-                "the project: review it, run `uv sync` in its folder, then validate again."
-            ]
-        )
+        # No install: that runs the project's build code outside the sandbox.
+        result = await (validate_server_ts if typescript else validate_server)(out_dir)
     response = {
         "valid": _validation_passed(result),
         "structurally_valid": result.is_valid,
@@ -307,6 +302,7 @@ async def validate(server_path: str) -> dict:
         "lint_errors": result.lint_errors,
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
+        "environment": result.environment,
     }
     # Raw output of programs stays out of here: the caller is usually a model.
     if isinstance(result, ValidationNotRunResult):

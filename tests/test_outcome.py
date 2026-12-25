@@ -92,11 +92,11 @@ async def test_a_run_that_fails_without_a_failed_test(
     server = tmp_path / ("src/server.ts" if typescript else "server.py")
     server.parent.mkdir(exist_ok=True)
     server.write_text("mcp = 1\n")
-    (tmp_path / ".venv").mkdir()
     step = "check_types" if typescript else "check_import"
     monkeypatch.setattr(f"mcpforge.{module}.{step}", AsyncMock(return_value=(True, [])))
     monkeypatch.setattr("mcpforge.validator_ts.npm_install", AsyncMock(return_value=None))
-    monkeypatch.setattr("mcpforge.cli.uv_sync", AsyncMock(return_value=None))
+    monkeypatch.setattr("mcpforge.cli.sync_project", AsyncMock(return_value=None))
+    monkeypatch.setattr("mcpforge.validator.project_environment", lambda folder: tmp_path)
     process = AsyncMock(returncode=status)
     process.communicate.return_value = (output.encode(), b"")
     with patch("asyncio.create_subprocess_exec", return_value=process):
