@@ -1,5 +1,6 @@
 """Tests for mcpforge MCP server tools."""
 
+import asyncio
 import os
 from contextlib import nullcontext
 from pathlib import Path
@@ -139,7 +140,10 @@ class TestMcpServerTools:
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
         (tmp_path / "server.py").write_text("code")
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0"\n')
+        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
         (tmp_path / ".venv").mkdir()
+        (tmp_path / ".venv" / "pyvenv.cfg").touch()
         with (
             patch(
                 "mcpforge.mcp_server.validate_server",
@@ -161,13 +165,16 @@ class TestMcpServerTools:
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
         (tmp_path / "server.py").write_text("code")
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0"\n')
+        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+        real = asyncio.create_subprocess_exec
         with (
-            patch("asyncio.create_subprocess_exec", new=AsyncMock()) as start,
+            patch("asyncio.create_subprocess_exec", side_effect=real) as start,
             patch("subprocess.run") as run,
         ):
             result = await validate(str(tmp_path))
 
-        start.assert_not_called()
+        assert [call.args for call in start.call_args_list] == [("uv", "workspace", "dir")]
         run.assert_not_called()
         assert result["valid"] is False
         assert result["validation_mode"] == "not_run"

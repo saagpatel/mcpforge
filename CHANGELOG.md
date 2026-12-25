@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
+- Validation and `doctor` start the installed `ruff` by its full path. With the current
+  folder on `PYTHONPATH`, a `ruff.py` there could run instead.
+
+### Fixed
+
+- The MCP server's `validate` tool finds an environment that uv keeps outside the project
+  folder, through `UV_PROJECT_ENVIRONMENT` or in a workspace root. It used to answer
+  `not_run` for such projects even after `uv sync`.
+- A `ruff` that fails without a message is reported instead of counting as a clean file.
 
 ## [0.4.0] - 2026-12-24
 

@@ -155,18 +155,16 @@ class TestCheckLint:
             result = check_lint(f)
         assert result == ["ruff unavailable; install the project dependencies to run lint checks"]
 
-    def test_missing_ruff_module_returns_clear_message(self, tmp_path):
-        f = tmp_path / "test.py"
-        f.write_text(VALID_SERVER)
-        completed = subprocess.CompletedProcess(
-            args=["python", "-m", "ruff"],
-            returncode=1,
-            stdout="",
-            stderr="/python: No module named ruff",
-        )
-        with patch("mcpforge.validator.subprocess.run", return_value=completed):
-            result = check_lint(f)
+    def test_no_bundled_ruff_returns_clear_message(self, tmp_path):
+        with patch("mcpforge.validator.bundled_ruff", return_value=None):
+            result = check_lint(tmp_path / "test.py")
         assert result == ["ruff unavailable; install the project dependencies to run lint checks"]
+
+    def test_a_silent_failure_is_not_a_clean_file(self, tmp_path):
+        completed = subprocess.CompletedProcess(args=["ruff"], returncode=-9, stdout="", stderr="")
+        with patch("mcpforge.validator.subprocess.run", return_value=completed):
+            result = check_lint(tmp_path / "test.py")
+        assert result == ["ruff exited with status -9"]
 
     def test_malformed_json_returns_raw_stdout(self, tmp_path):
         f = tmp_path / "test.py"
@@ -675,9 +673,10 @@ async def test_validate_failed_pytest_verdict(tmp_path, monkeypatch, output, exp
 
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     (tmp_path / "server.py").write_text(VALID_SERVER)
-    (tmp_path / ".venv").mkdir()
+    environment = AsyncMock(return_value=tmp_path / ".venv")
     proc = FakeProcess(returncode=1, stdout=output)
     with (
+        patch("mcpforge.mcp_server.project_environment", new=environment),
         patch("mcpforge.validator.check_lint", return_value=[]),
         patch("mcpforge.validator.check_import", return_value=(True, "")),
         patch("asyncio.create_subprocess_exec", return_value=proc),

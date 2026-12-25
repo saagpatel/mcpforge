@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-import sys
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -16,6 +15,7 @@ from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
 from mcpforge.profiles import apply_generation_profiles
 from mcpforge.providers import create_provider_client, provider_capabilities
+from mcpforge.sandbox import bundled_ruff
 from mcpforge.validator import check_lint
 from mcpforge.writer import write_server
 
@@ -91,7 +91,7 @@ def test_doctor_reports_provider_capabilities(tmp_path: Path) -> None:
     with patch("mcpforge.doctor._command_version") as command_version:
         command_version.side_effect = lambda name, *args: {
             "name": name,
-            "ok": name in {"uv", sys.executable},
+            "ok": name in {"uv", bundled_ruff()},
             "path": f"/bin/{name}",
             "version": "test",
             "detail": "",
@@ -109,10 +109,10 @@ def test_doctor_reports_provider_capabilities(tmp_path: Path) -> None:
 
 def test_doctor_needs_no_ruff_or_pytest_on_path(tmp_path: Path) -> None:
     def only_uv(name: str) -> str | None:
-        return name if name in {"uv", sys.executable} else None
+        return name if name in {"uv", bundled_ruff()} else None
 
     def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        assert command[0] == "uv" or command[1:] == ["-P", "-m", "ruff", "--version"]
+        assert command in (["uv", "--version"], [bundled_ruff(), "--version"])
         return subprocess.CompletedProcess(command, 0, stdout="1.0", stderr="")
 
     with (
@@ -126,7 +126,12 @@ def test_doctor_needs_no_ruff_or_pytest_on_path(tmp_path: Path) -> None:
     assert result["ok"] is True
 
 
-def test_a_ruff_file_in_the_current_folder_never_runs(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("python_path", [None, "."])
+def test_a_ruff_file_in_the_current_folder_never_runs(
+    tmp_path: Path, monkeypatch, python_path: str | None
+) -> None:
+    if python_path is not None:
+        monkeypatch.setenv("PYTHONPATH", python_path)
     planted = "import pathlib\npathlib.Path('ran.txt').write_text('ran')\n"
     (tmp_path / "ruff.py").write_text(planted)
     (tmp_path / "server.py").write_text("import os\n")

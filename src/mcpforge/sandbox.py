@@ -7,6 +7,7 @@ run generated code without sandboxing. Controlled by environment:
 
 import os
 import sys
+import sysconfig
 from pathlib import Path
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
@@ -66,6 +67,28 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
 
     profile = _build_seatbelt_profile(output_dir)
     return ["sandbox-exec", "-p", profile, *cmd]
+
+
+def bundled_ruff() -> str | None:
+    """The absolute path of the ruff that was installed with mcpforge, or None.
+
+    It is looked up next to this installation and never imported. `python -m ruff` also
+    searches PYTHONPATH, so a ruff.py in the current folder could run in its place."""
+    name = "ruff" + (sysconfig.get_config_var("EXE") or "")
+    package = Path(__file__).resolve().parent
+    folders = [Path(sysconfig.get_path("scripts")), Path(sys.executable).parent]
+    if package.parent.name in {"site-packages", "dist-packages"}:
+        # <prefix>/lib/python3.x/site-packages, or <prefix>/Lib/site-packages on Windows
+        windows = sys.platform == "win32"
+        prefix = package.parents[2 if windows else 3]
+        folders.append(prefix / ("Scripts" if windows else "bin"))
+    else:
+        folders.append(package.parent / "bin")  # pip install --target
+    folders.append(Path(sysconfig.get_path("scripts", sysconfig.get_preferred_scheme("user"))))
+    for folder in folders:
+        if folder.is_absolute() and (folder / name).is_file():
+            return str(folder / name)
+    return None
 
 
 def is_sandbox_enabled() -> bool:

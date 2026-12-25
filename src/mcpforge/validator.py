@@ -10,13 +10,13 @@ import ast
 import asyncio
 import json
 import logging
+import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import UV_RUN, sandboxed_command
+from mcpforge.sandbox import UV_RUN, bundled_ruff, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -41,10 +41,13 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
 
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
+    unavailable = ["ruff unavailable; install the project dependencies to run lint checks"]
+    ruff = bundled_ruff()
+    if ruff is None:
+        return unavailable
     try:
-        # -P: without it, a ruff.py in the current folder would run instead of ruff.
         result = subprocess.run(
-            [sys.executable, "-P", "-m", "ruff", "check", "--output-format=json", str(file_path)],
+            [ruff, "check", "--output-format=json", str(file_path)],
             capture_output=True,
             text=True,
             timeout=30,
@@ -52,17 +55,15 @@ def check_lint(file_path: Path) -> list[str]:
     except subprocess.TimeoutExpired:
         return ["Lint check timed out after 30 seconds"]
     except OSError:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
+        return unavailable
     if result.returncode == 0:
         return []
-    if "No module named ruff" in result.stderr:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
     try:
         violations = json.loads(result.stdout)
         return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
     except (json.JSONDecodeError, KeyError):
         raw = (result.stdout or result.stderr).strip()
-        return [raw] if raw else []
+        return [raw or f"ruff exited with status {result.returncode}"]
 
 
 def check_packages(plan: ServerPlan) -> str | None:
@@ -78,6 +79,44 @@ def check_packages(plan: ServerPlan) -> str | None:
             f"Add them to KNOWN_PACKAGES in models.py after manual review."
         )
     return None
+
+
+async def project_environment(output_dir: Path) -> Path | None:
+    """The virtual environment `uv run` would use for this folder, or None if there is none.
+
+    Only `uv workspace dir` is started, which reads pyproject.toml files. `uv python find`
+    would name the environment itself, but it runs that environment's Python."""
+    folder = output_dir.resolve()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "uv",
+            "workspace",
+            "dir",
+            cwd=folder,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError:
+        return None  # validation needs uv as well
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        stdout = b""
+    parents = [folder, *folder.parents]
+    if proc.returncode == 0 and stdout.strip():
+        root = Path(os.fsdecode(stdout.rstrip(b"\r\n")))
+    else:  # no project, or a uv that does not know the command
+        root = next((path for path in parents if (path / "pyproject.toml").is_file()), None)
+    if root is not None:
+        # uv reads a relative UV_PROJECT_ENVIRONMENT from the workspace root, too.
+        found = [root / (os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv")]
+    else:
+        active = os.environ.get("VIRTUAL_ENV")
+        found = [Path(active)] if active else []
+        found += [path / ".venv" for path in parents]
+    return next((path for path in found if (path / "pyvenv.cfg").is_file()), None)
 
 
 async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | None:
