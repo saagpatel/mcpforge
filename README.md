@@ -88,14 +88,15 @@ mcpforge has a sibling: **[mcp-audit](https://github.com/saagpatel/MCPAudit)** (
 # build
 mcpforge generate "A weather server that returns today's forecast for a city" -o weather-server
 
-# audit the servers listed in one config file (connects to nothing, no install needed)
-uvx --from mcp-audits mcp-audit check --config ./mcp.json
+# audit the servers listed in the generated config (connects to nothing, no install needed)
+cd weather-server
+uvx --from mcp-audits mcp-audit check --config ./config.json
 ```
 
-That safe form reads the file and starts no server. To also connect and check what each server exposes, add `--connect-all --ssrf-check`. The connecting form starts every server listed in the config, so run it only on a config you trust:
+That safe form reads the file and starts no server. To also connect and check what each server exposes, add `--connect-all --ssrf-check`. The connecting form can run the local commands listed in the config, so use it only on a config you trust; servers listed by URL must already be running, as it cannot start them:
 
 ```bash
-uvx --from mcp-audits mcp-audit check --config ./mcp.json --connect-all --ssrf-check
+uvx --from mcp-audits mcp-audit check --config ./config.json --connect-all --ssrf-check
 ```
 
 <!-- Record the build+audit GIF (`vhs docs/assets/build-then-audit.tape`), then uncomment the line below: -->

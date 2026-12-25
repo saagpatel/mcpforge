@@ -30,7 +30,6 @@ Hide
 Type "export PS1='$ '" Enter
 Type "cd $(mktemp -d)" Enter
 Type "rm -rf weather-server" Enter
-Type `printf '{"mcpServers":{"weather":{"command":"uv","args":["run","weather-server/server.py"]}}}' > mcp.json` Enter
 Type "clear" Enter
 Show
 
@@ -40,7 +39,8 @@ Sleep 800ms
 Enter
 Sleep 30s
 
-# --- audit: review one config file (connects to nothing, starts no server) ---
-Type "uvx --from mcp-audits mcp-audit check --config ./mcp.json" Enter
+# --- audit: review the generated config (connects to nothing, starts no server) ---
+Type "cd weather-server" Enter
+Type "uvx --from mcp-audits mcp-audit check --config ./config.json" Enter
 Sleep 12s
 Sleep 2s
