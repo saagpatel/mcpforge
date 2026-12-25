@@ -115,7 +115,8 @@ def test_a_ruff_in_the_users_packages_is_found(tmp_path: Path, monkeypatch) -> N
     """As after `pip install --user -e`, where mcpforge itself is in another folder."""
     command = ["uv", "venv", "-q", "--python", sys.executable, str(tmp_path / "bare")]
     subprocess.run(command, check=True, timeout=60)
-    python = str(next((tmp_path / "bare").glob("*/python*")))
+    program = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    python = str(tmp_path / "bare" / program)
     _stand_in(python, tmp_path / "home", "HOME")
     _stand_in(python, tmp_path / "planted", "PYTHONUSERBASE")
     server = tmp_path / "server.py"
