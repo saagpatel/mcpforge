@@ -40,7 +40,8 @@ Sleep 800ms
 Enter
 Sleep 30s
 
-# --- audit: review one config file (connects to nothing, starts no server) ---
-Type "uvx --from mcp-audits mcp-audit check --config ./mcp.json" Enter
+# --- audit: review the generated config (connects to nothing, starts no server) ---
+Type "cd weather-server" Enter
+Type "uvx --from mcp-audits mcp-audit check --config ./config.json" Enter
 Sleep 12s
 Sleep 2s

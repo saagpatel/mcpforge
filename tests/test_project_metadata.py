@@ -16,9 +16,17 @@ from mcpforge.mcp_server import mcp
 def test_readme_uses_current_mcpaudit_package_and_registry_boundary() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
 
-    assert "uvx --from mcp-audits mcp-audit check --config ./mcp.json" in readme
+    audit_lines = [
+        line.strip()
+        for line in readme.splitlines()
+        if line.strip().startswith("uvx --from mcp-audits mcp-audit")
+    ]
+    assert audit_lines[0] == "uvx --from mcp-audits mcp-audit check --config ./config.json"
+    assert "--connect-all" in audit_lines[1]
+    assert "cd weather-server" in readme
     assert "mcp-audit scan" not in readme
-    assert "starts every server listed in the config" in readme
+    assert "mcp.json" not in readme
+    assert "servers listed by URL must already be running" in readme
     assert "mcp-permission-audit" not in readme
     assert "server.json" in readme
     assert "io.github.saagpatel/mcpforge" in readme
