@@ -3,8 +3,8 @@
 import json
 import os
 import re
+import secrets
 import stat
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -32,12 +32,21 @@ def strip_code_fences(text: str) -> str:
     return text.strip()
 
 
-def replace_text(path: Path, text: str) -> None:
+def replace_file(path: Path, content: str | bytes) -> None:
     """Put a new file at `path`. A link there is replaced, whenever it appeared, not followed."""
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".mcpforge-") as temporary:
-        new = Path(temporary, path.name)
-        new.write_text(text, encoding="utf-8")
-        mode = os.lstat(path).st_mode if os.path.lexists(path) else 0
-        if stat.S_ISREG(mode):
-            new.chmod(mode & 0o777)
+    if isinstance(content, str):
+        content = content.replace("\n", os.linesep).encode("utf-8")
+    old = os.lstat(path).st_mode if os.path.lexists(path) else 0
+    new = path.with_name(f".{path.name}-{secrets.token_hex(8)}")
+    # O_EXCL: created here and written through its descriptor, so no link can redirect it.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(new, flags, 0o666)
+    try:
+        with open(descriptor, "wb") as file:
+            file.write(content)
+            if stat.S_ISREG(old) and hasattr(os, "fchmod"):
+                os.fchmod(descriptor, old & 0o777)
         os.replace(new, path)
+    except BaseException:
+        new.unlink(missing_ok=True)
+        raise

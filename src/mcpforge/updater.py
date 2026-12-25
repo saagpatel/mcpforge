@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 from pathlib import Path
 
 from mcpforge.api_client import AnthropicClient
@@ -9,37 +10,45 @@ from mcpforge.prompts import load_prompt
 from mcpforge.utils import strip_code_fences
 
 
-def _read(path: Path) -> str | None:
-    """Read a file for the model, refusing one that lies outside its own folder."""
+def _read(path: Path) -> bytes | None:
+    """Read a file for the model: a regular file in the project, never through a link."""
+    linked = (
+        f"{path} is a link. Update works on real files: put a copy there, "
+        "or run it on the folder the file is really in."
+    )
+    if path.is_symlink():
+        raise ValueError(linked)
+    flags = [getattr(os, name, 0) for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY")]
     try:
-        file = open(path, encoding="utf-8")
+        descriptor = os.open(path, os.O_RDONLY | sum(flags))
     except FileNotFoundError:
         return None
-    with file:
-        real = Path(os.path.realpath(path))
-        inside = real.is_relative_to(os.path.realpath(path.parent))
-        # The same file that was opened, in case a link changed in between.
-        if not inside or not os.path.samestat(os.fstat(file.fileno()), os.stat(real)):
-            raise ValueError(
-                f"{path} leads out of the project folder. "
-                "If it is a link, run the command on the real folder it points to."
-            )
+    except OSError as exc:
+        raise ValueError(linked if path.is_symlink() else f"Cannot read {path}: {exc}") from exc
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise ValueError(f"{path} is not a regular file.")
+    with open(descriptor, "rb") as file:
         return file.read()
 
 
-def read_project(output_dir: Path) -> tuple[str, str | None]:
-    """Return the code of server.py and, if there is one, of test_server.py."""
+def read_project(output_dir: Path) -> tuple[bytes, bytes | None]:
+    """Return the bytes of server.py and, if there is one, of test_server.py."""
     server_code = _read(output_dir / "server.py")
     if server_code is None:
         raise FileNotFoundError(f"No server.py found in {output_dir}")
     return server_code, _read(output_dir / "test_server.py")
 
 
+def _text(data: bytes) -> str:
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
 async def update_server(
     output_dir: Path,
     request: str,
     client: AnthropicClient,
-    current: tuple[str, str | None] | None = None,
+    current: tuple[bytes, bytes | None] | None = None,
 ) -> tuple[str, str]:
     """Apply a natural-language modification request to an existing server.
 
@@ -47,8 +56,8 @@ async def update_server(
     if it exists, sends both to LLM with the modification request.
     Returns (updated_server_code, updated_test_code) — both with fences stripped.
     """
-    server_code, tests = current or read_project(output_dir)
-    test_code = tests or ""
+    current = current or read_project(output_dir)
+    server_code, test_code = _text(current[0]), _text(current[1] or b"")
 
     system_prompt = load_prompt("updater")
     user_message = json.dumps(
@@ -86,7 +95,7 @@ async def update_server(
         updated_tests.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ValueError("Invalid provider response: code must be valid UTF-8") from exc
-    if read_project(output_dir) != (server_code, tests):
+    if read_project(output_dir) != current:
         raise ValueError(
             "server.py or test_server.py changed while the model was answering. "
             "Nothing was written. Run the update again."

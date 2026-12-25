@@ -40,7 +40,7 @@ from mcpforge.self_heal import attempt_fix
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import read_project, update_server
-from mcpforge.utils import replace_text, strip_code_fences
+from mcpforge.utils import replace_file, strip_code_fences
 from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
@@ -349,7 +349,7 @@ async def _run_generate(
                     task = progress.add_task("Attempting self-heal...", total=None)
                     fixed = await attempt_fix(main_code, result.errors, client)
                     if fixed:
-                        replace_text(output_path / "server.py", fixed)
+                        replace_file(output_path / "server.py", fixed)
                         progress.update(task, description="Re-validating after self-heal...")
                         result = await validate_server(
                             output_path, skip_execution=no_execute, strict=strict
@@ -433,7 +433,7 @@ async def _run_generate(
                 task = progress.add_task("Attempting self-heal...", total=None)
                 fixed = await attempt_fix(server_code, result.errors, client)
                 if fixed:
-                    replace_text(output_path / "server.py", fixed)
+                    replace_file(output_path / "server.py", fixed)
                     progress.update(task, description="Re-validating after self-heal...")
                     result = await validate_server(
                         output_path, skip_execution=no_execute, strict=strict
@@ -469,13 +469,13 @@ async def _run_update(
         progress.remove_task(task)
 
     # Back up what the model saw, not what is there by now
-    replace_text(output_dir / "server.py.bak", current[0])
+    replace_file(output_dir / "server.py.bak", current[0])
     if current[1] is not None:
-        replace_text(output_dir / "test_server.py.bak", current[1])
+        replace_file(output_dir / "test_server.py.bak", current[1])
     console.print("[dim]Backed up existing files (.bak)[/dim]")
 
-    replace_text(output_dir / "server.py", server_code)
-    replace_text(output_dir / "test_server.py", test_code)
+    replace_file(output_dir / "server.py", server_code)
+    replace_file(output_dir / "test_server.py", test_code)
     console.print(f"[dim]Updated {output_dir / 'server.py'}[/dim]")
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
@@ -497,7 +497,7 @@ async def _run_update(
             task = progress.add_task("Attempting self-heal...", total=None)
             fixed = await attempt_fix(server_code, result.errors, client)
             if fixed:
-                replace_text(output_dir / "server.py", fixed)
+                replace_file(output_dir / "server.py", fixed)
                 progress.update(task, description="Re-validating after self-heal...")
                 result = await validate_server(output_dir)
             progress.remove_task(task)
