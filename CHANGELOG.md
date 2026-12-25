@@ -7,12 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-25
+
 ### Security
 
-- `mcpforge-server` and `fastmcp-builder` no longer take FastMCP options from a `.env`
-  file in the current folder. Such a file could make the server listen on the network
-  instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
-  `FASTMCP_ENV_FILE`.
+- A `.env` file in the current folder could make `mcpforge-server` and
+  `fastmcp-builder` listen on the network. FastMCP reads its options from that file, so
+  `FASTMCP_TRANSPORT` and `FASTMCP_HOST` in it replaced the local stdio connection.
+  Whoever could reach the port could then call the tools, which write files and run code,
+  without signing in. The file can come with any project you start the server in.
+  The server no longer reads options from it.
+  - Affected: 0.3.4 and the 0.4.0 tag, both confirmed. Earlier versions start the server
+    the same way. The `mcpforge` command itself doesn't read the file.
+  - Until you update: set `FASTMCP_ENV_FILE=/dev/null` in the server's environment (in
+    your MCP client's settings), or start it only in folders whose `.env` you know.
+  - If you set FastMCP options in a `.env` on purpose: use real environment variables, or
+    name the file in `FASTMCP_ENV_FILE`.
+  - Servers that mcpforge generated still read a `.env` in the folder they are started in,
+    as every FastMCP server does. They name their transport in the code, but a server that
+    uses HTTP takes its host and port from there.
 
 ## [0.4.0] - 2026-12-24
 
@@ -247,7 +260,8 @@ change is that new servers and every bundled example now ask for
 - Initial project scaffold
 - Basic FastMCP server generation prototype
 
-[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.1
 [0.4.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.0
 [0.3.4]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.4
 [0.3.3]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.3
