@@ -35,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at its deadline and can be cancelled.
 - An error while a stream is closed no longer replaces the failure that came first.
 
+### Fixed
+
+- A fresh install could bring in version 1 or later of the `anthropic` package, which no
+  longer takes `temperature`. Generating with the default model then stopped with a
+  `TypeError`. mcpforge now asks for `anthropic` below 1, and for `openai` below 4.
+  0.3.4 has the same problem: `pip install "anthropic<1"` in its environment helps there.
+
 ### Security
 
 - `mcpforge-server` and `fastmcp-builder` no longer take FastMCP options from a `.env`
