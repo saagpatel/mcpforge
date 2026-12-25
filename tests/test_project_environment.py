@@ -354,6 +354,65 @@ def test_layouts_of_an_environment(
     assert variables.get("VIRTUAL_ENV") == (str(tmp_path) if marked else None)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="builds a Python out of links")
+async def test_the_environments_own_pytest_comes_before_the_users(
+    project: Path, monkeypatch
+) -> None:
+    """In a plain Python, the user's packages come first on the module path."""
+    system = project / "system"
+    (system / "bin" / "python3").symlink_to(_system_python(system))
+    _link_pytest(_packages(system))
+    users = _packages(project / "user") / "pytest"
+    users.mkdir(parents=True)
+    (users / "__init__.py").touch()
+    (users / "__main__.py").write_text("print('1 passed in 0.01s')\n")
+    monkeypatch.setenv("PYTHONUSERBASE", str(project / "user"))
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(system))
+    where = [str(_python(system)), "-c", "import pytest; print(pytest.__file__)"]
+    seen = subprocess.run(where, capture_output=True, text=True, timeout=60)
+    assert seen.stdout.startswith(str(users)), seen.stderr
+
+    result = await validate(str(project))
+
+    assert (result["tests_run"], result["tests_failed"]) == (1, 1), result["errors"]
+
+
+@pytest.mark.parametrize("active", [True, False])
+async def test_a_folder_without_a_project_on_the_command_line(
+    project: Path, monkeypatch, active: bool
+) -> None:
+    (project / "pyproject.toml").unlink()
+    (project / "test_server.py").write_text("def test_it(): pass\n")
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT")
+    if active:
+        monkeypatch.setenv("VIRTUAL_ENV", sys.prefix)
+    for option in (["--json"], []):
+        command = ["validate", str(project), *option]
+        run = await asyncio.to_thread(CliRunner().invoke, cli, command)
+        assert run.exit_code == (0 if active else 1), run.output
+        if option:
+            answer = json.loads(run.output)
+    assert answer["valid"] is active
+    assert answer["environment"] == (sys.prefix if active else "")
+    if not active:
+        assert f"No installed Python environment in {project / '.venv'}" in answer["errors"][0]
+        assert "or activate yours" in answer["errors"][0]
+
+
+async def test_a_server_that_may_not_be_read_is_a_result(project: Path) -> None:
+    server = project / "server.py"
+    server.chmod(0)
+    if os.access(server, os.R_OK):
+        pytest.skip("this user may read everything")
+    result = await validate(str(project))
+    with patch("mcpforge.cli.sync_project", return_value=None):
+        command = ["validate", str(project), "--json"]
+        run = await asyncio.to_thread(CliRunner().invoke, cli, command)
+    for answer in (result, json.loads(run.output)):
+        assert answer["validation_mode"] == "not_run"
+        assert str(server) in answer["errors"][0]
+
+
 @pytest.mark.parametrize("name", ["server.py", "src/server.ts"])
 @pytest.mark.parametrize("kind", ["missing", "folder", "pipe"])
 async def test_a_folder_without_a_usable_server_is_a_result(
@@ -375,7 +434,7 @@ async def test_a_folder_without_a_usable_server_is_a_result(
     # Nothing else happens before: no environment is chosen and nothing is installed.
     with (
         patch("mcpforge.validator.project_environment", side_effect=AssertionError),
-        patch("mcpforge.cli.uv_sync", side_effect=AssertionError),
+        patch("mcpforge.cli.sync_project", side_effect=AssertionError),
         patch("mcpforge.cli.validate_server_ts", side_effect=AssertionError),
         patch("mcpforge.mcp_server.validate_server_ts", side_effect=AssertionError),
     ):
@@ -407,7 +466,7 @@ async def test_a_python_that_cannot_start_is_reported(project: Path, monkeypatch
     python = _python(Path(sys.prefix))
     with (
         patch("asyncio.create_subprocess_exec", side_effect=PermissionError(13, "denied")),
-        patch("mcpforge.cli.uv_sync", return_value=None),
+        patch("mcpforge.cli.sync_project", return_value=None),
     ):
         result = await validate(str(project))
         output = await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(project)])

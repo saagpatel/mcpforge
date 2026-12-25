@@ -42,7 +42,13 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links, strip_code_fences
-from mcpforge.validator import check_plan_conformance, entry_point, uv_sync, validate_server
+from mcpforge.validator import (
+    check_plan_conformance,
+    entry_point,
+    sync_project,
+    uv_sync,
+    validate_server,
+)
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -492,7 +498,7 @@ async def _run_update(
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-        sync_err = await uv_sync(output_dir)
+        sync_err = await sync_project(output_dir)
         if sync_err:
             result = ValidationNotRunResult(errors=[sync_err])
         else:
@@ -545,7 +551,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         if typescript:
             result = await validate_server_ts(output_dir)
         else:
-            sync_err = await uv_sync(output_dir)
+            sync_err = await sync_project(output_dir)
             result = (
                 ValidationNotRunResult(errors=[sync_err])
                 if sync_err
@@ -563,7 +569,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
             result = await validate_server_ts(output_dir)
         else:
             task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-            sync_err = await uv_sync(output_dir)
+            sync_err = await sync_project(output_dir)
             if sync_err:
                 result = ValidationNotRunResult(errors=[sync_err])
             else:
