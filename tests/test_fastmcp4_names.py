@@ -107,7 +107,18 @@ STALE = [
         "on_initialize",
         "auth",
     ),
-    ("async def t(client):\n    await client.ping()\n", "client.ping", "legacy"),
+    (
+        "from fastmcp import Client\n\nasync def t(s):\n    async with Client(s) as session:\n"
+        "        await session.ping()\n",
+        "session.ping",
+        "legacy",
+    ),
+    (
+        "import fastmcp\n\nasync def t(s):\n    c = fastmcp.Client(s)\n    async with c:\n"
+        "        await c.ping()\n",
+        "c.ping",
+        "legacy",
+    ),
 ]
 
 
@@ -133,6 +144,23 @@ def test_server_own_httpx_use_is_not_refused() -> None:
         "            await c.get('https://example.com')\n"
         "    except httpx.HTTPError:\n        pass\n"
     )
+    assert check_removed_names(source) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import redis\n\nclient = redis.Redis()\nclient.ping()\n",
+        "import redis\n\ndef up():\n    client = redis.Redis()\n    return client.ping()\n",
+        "from acme import Client\n\nc = Client('region-1')\n",
+        "from fastmcp import Client\n\nasync def t(s):\n"
+        "    async with Client(s, mode='legacy') as client:\n        await client.ping()\n",
+        "from fastmcp import Client\nimport redis\n\nasync def t(s):\n"
+        "    async with Client(s) as client:\n        await client.list_tools()\n\n"
+        "def up(client):\n    return client.ping()\n",
+    ],
+)
+def test_other_clients_and_the_advised_fix_are_not_refused(source: str) -> None:
     assert check_removed_names(source) == []
 
 
