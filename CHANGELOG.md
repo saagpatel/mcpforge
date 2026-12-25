@@ -5,7 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - Unreleased
+
+Generated servers and every bundled example now run on FastMCP 4 (MCP SDK 2).
+Servers written by 0.4.0 or earlier keep working on FastMCP 3; moving one to
+FastMCP 4 needs the changes in the upgrade guide at
+https://gofastmcp.com/getting-started/upgrading/from-fastmcp-3.
+
+### Changed
+
+- FastMCP is now `>=4.2.11,<5` in the package, both generated-project templates,
+  `fastmcp.json`, the pagination example generator and every example. Generated
+  projects also ask for `mcp>=2.3.0,<3`, the SDK FastMCP 4 builds on, and the
+  package asks for `pydantic>=2.12.0`, which FastMCP 4 needs.
+- The three pagination example servers use the SDK 2 request handlers and
+  `MCPError`, and read `next_cursor`.
+- The generator, multi-file generator, test generator, updater and self-heal
+  prompts, the README template and the CLI text now describe FastMCP 4. Each
+  prompt lists the names FastMCP 4 removed and what to use instead. Test
+  generation tells rate-limited servers to lift the limits in their tests.
+- The failure-semantics document shows the `resultType` field FastMCP 4 adds to
+  tool results.
+
+### Added
+
+- Validation refuses generated code that uses a name FastMCP 4 removed or
+  changed: `ctx.sample`, `import_server`, `mount(prefix=)`, `as_proxy`, `httpx`
+  objects passed to FastMCP, `nextCursor`, a bare string `Client("server.py")`,
+  `ctx.elicit` without `response_type`, positional `McpError`, `client.ping()`
+  and `on_initialize`. Each finding gives the file, the line and the
+  replacement.
+- `scripts/generation_matrix.py`: writes one server of each kind (single file,
+  multi file, from an OpenAPI spec, each auth profile, each middleware profile)
+  and runs its own tests. Replay mode uses recorded answers and needs no key.
+  Live mode needs `--live`, and stops by itself at 20 generations.
+
+### Fixed
+
+- The pagination install test resolves packages that the lock file holds in
+  more than one version.
 
 ## [0.4.0] - 2026-12-24
 
@@ -221,7 +259,8 @@ change is that new servers and every bundled example now ask for
 - Initial project scaffold
 - Basic FastMCP server generation prototype
 
-[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.5.0
 [0.4.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.0
 [0.3.4]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.4
 [0.3.3]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.3

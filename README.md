@@ -267,7 +267,7 @@ The `generate` command sends the user's description to Claude with a structured 
 
 ### Stack
 
-The current package version is 0.4.0, published to PyPI as `fastmcp-builder`. It keeps generated servers and every example on FastMCP 3.4.10 up to, but not including, 4. Version 0.3.4 added a `fastmcp-builder` console-script alias and corrected the registry metadata. Version 0.3.3 added `mcpforge demo`, the OpenRouter provider, and MCP Registry metadata. The project targets Python 3.12+ and FastMCP 4. The repository toolchain pins Python 3.12.15 and requires uv 0.13.9 or any later 0.13.x.
+The current package version is 0.5.0, not yet published (0.4.0 is the latest release), and it will publish to PyPI as `fastmcp-builder`. It moves generated servers and every example to FastMCP 4 (`fastmcp>=4.2.11,<5`) and refuses code that uses names FastMCP 4 removed. Version 0.4.0 kept everything on FastMCP 3.4.10 up to, but not including, 4. Version 0.3.4 added a `fastmcp-builder` console-script alias and corrected the registry metadata. Version 0.3.3 added `mcpforge demo`, the OpenRouter provider, and MCP Registry metadata. The project targets Python 3.12+ and FastMCP 4. The repository toolchain pins Python 3.12.15 and requires uv 0.13.9 or any later 0.13.x.
 
 ### Known risks
 
