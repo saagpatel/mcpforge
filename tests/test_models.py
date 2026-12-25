@@ -344,12 +344,7 @@ def _saved_plan(version: str) -> dict:
 class TestPlansFromEarlierVersions:
     def test_v034_plan_keeps_every_value(self):
         saved = _saved_plan("v0.3.4")
-        loaded = ServerPlan.model_validate(saved).model_dump()
-        for tool, saved_tool in zip(loaded["tools"], saved["tools"], strict=True):
-            assert {key: tool[key] for key in saved_tool} == saved_tool
-        assert {key: loaded[key] for key in saved if key != "tools"} == {
-            key: saved[key] for key in saved if key != "tools"
-        }
+        assert ServerPlan.model_validate(saved).model_dump() == saved
 
     @pytest.mark.parametrize("field", ["pagination", "failure_contract"])
     def test_v040_contracts_are_refused_with_a_way_out(self, field):
@@ -374,17 +369,21 @@ class TestPlansFromEarlierVersions:
             tool.pop("pagination", None)
             tool.pop("failure_contract", None)
         plan = json.loads(json.dumps(saved), object_hook=UserDict)
-        assert ServerPlan.model_validate(plan).model_dump() == saved
+        assert ServerPlan.model_validate(plan).model_dump() == _saved_plan("v0.3.4")
         plan["tools"][0][field] = UserDict(contract)
         with pytest.raises(ValidationError, match=f"sets {field!r}"):
             ServerPlan.model_validate(plan)
 
-    def test_v040_plan_loads_after_removing_the_fields(self):
+    def test_v040_plan_loads_after_removing_the_contracts(self):
+        """Other fields that only v0.4.0 had are ignored, also when they are filled."""
         saved = _saved_plan("v0.4.0")
+        assert saved["tools"][1]["permissions"] == ["items:write"]
+        assert saved["tools"][1]["idempotent_hint"] is True
         for tool in saved["tools"]:
             tool.pop("pagination", None)
             tool.pop("failure_contract", None)
-        assert ServerPlan.model_validate(saved).model_dump() == saved
+        # Both tags saved a plan for the same OpenAPI file.
+        assert ServerPlan.model_validate(saved).model_dump() == _saved_plan("v0.3.4")
 
     @pytest.mark.parametrize(
         "value",

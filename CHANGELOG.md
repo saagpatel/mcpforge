@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carry their own copy of the runtime. A saved plan with one of the two fields is
   refused: remove both fields, or stay on the v0.4.0 tag, which doesn't have the
   `.env` fix below. The contracts are planned for 0.5.0.
+- The SafeForge receipt from 0.4.0: `mcpforge.forge_receipt`, `mcpforge.safeforge_fixture`,
+  their assets, document and JSON schema, and eight fields of a planned tool:
+  `permissions`, `auth_scopes`, `data_zones`, `egress_destinations`, `read_only_hint`,
+  `destructive_hint`, `idempotent_hint` and `open_world_hint`. They were only in the
+  Python API and in the plan data, which the MCP server's `plan` tool returns; no command
+  used the receipt. The v0.4.0 tag keeps them.
+  A saved plan that has these fields still loads, and they are ignored. No prompt or
+  template mentioned them, but they were part of the plan that the model saw when it
+  wrote the code. In v0.4.0, `read_only_hint` and `idempotent_hint` also set the default
+  retry permission in the failure contracts, which are gone too.
+
+### Changed
+
+- `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
+  instead of `Remote MCP Ready`.
+- `--openapi-limit` must be at least 1.
 
 ### Security
 
