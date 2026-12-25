@@ -174,7 +174,7 @@ class TestMcpServerTools:
         ):
             result = await validate(str(tmp_path))
 
-        assert [call.args for call in start.call_args_list] == [("uv", "workspace", "dir")]
+        assert [call.args[1:] for call in start.call_args_list] == [("workspace", "dir")]
         run.assert_not_called()
         assert result["valid"] is False
         assert result["validation_mode"] == "not_run"

@@ -276,16 +276,20 @@ async def validate(server_path: str) -> dict:
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
     if (out_dir / "src" / "server.ts").exists() and not (out_dir / "server.py").exists():
         result = await validate_server_ts(out_dir)
-    elif await project_environment(out_dir) is not None:
-        result = await validate_server(out_dir)
     else:
         # Installing runs the project's build code outside the sandbox, so not from here.
-        result = ValidationNotRunResult(
-            errors=[
-                "The project's dependencies are not installed. Installing can run code from "
-                "the project: review it, run `uv sync` in its folder, then validate again."
-            ]
+        problem = (
+            "The project's dependencies are not installed. Installing can run code from "
+            "the project: review it, run `uv sync` in its folder, then validate again."
         )
+        try:
+            environment = await project_environment(out_dir)
+        except (OSError, ValueError) as exc:
+            environment, problem = None, str(exc)
+        if environment is not None:
+            result = await validate_server(out_dir)
+        else:
+            result = ValidationNotRunResult(errors=[problem])
     response = {
         "valid": _validation_passed(result),
         "structurally_valid": result.is_valid,

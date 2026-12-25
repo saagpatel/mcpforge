@@ -13,10 +13,11 @@ import logging
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import UV_RUN, bundled_ruff, sandboxed_command
+from mcpforge.sandbox import UV_RUN, bundled_ruff, program, program_env, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -45,9 +46,11 @@ def check_lint(file_path: Path) -> list[str]:
     ruff = bundled_ruff()
     if ruff is None:
         return unavailable
+    # The project's own ruff settings choose the rules. They must not make ruff write.
+    read_only = ["--no-cache", "--no-fix", "--no-fix-only"]
     try:
         result = subprocess.run(
-            [ruff, "check", "--output-format=json", str(file_path)],
+            [ruff, "check", *read_only, "--output-format=json", str(file_path)],
             capture_output=True,
             text=True,
             timeout=30,
@@ -81,23 +84,30 @@ def check_packages(plan: ServerPlan) -> str | None:
     return None
 
 
+def _is_workspace_root(folder: Path) -> bool:
+    try:
+        data = tomllib.loads((folder / "pyproject.toml").read_text(encoding="utf-8"))
+        return "workspace" in data["tool"]["uv"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 async def project_environment(output_dir: Path) -> Path | None:
     """The virtual environment `uv run` would use for this folder, or None if there is none.
 
     Only `uv workspace dir` is started, which reads pyproject.toml files. `uv python find`
-    would name the environment itself, but it runs that environment's Python."""
+    would name the environment itself, but it runs that environment's Python.
+    Raises OSError or ValueError, with a message for the user, when uv cannot tell."""
     folder = output_dir.resolve()
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "uv",
-            "workspace",
-            "dir",
-            cwd=folder,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-    except OSError:
-        return None  # validation needs uv as well
+    proc = await asyncio.create_subprocess_exec(
+        program("uv", folder),
+        "workspace",
+        "dir",
+        cwd=folder,
+        env=program_env(folder),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30.0)
     except TimeoutError:
@@ -109,6 +119,11 @@ async def project_environment(output_dir: Path) -> Path | None:
         root = Path(os.fsdecode(stdout.rstrip(b"\r\n")))
     else:  # no project, or a uv that does not know the command
         root = next((path for path in parents if (path / "pyproject.toml").is_file()), None)
+        if root and any(_is_workspace_root(path) for path in root.parents):
+            raise ValueError(
+                "This project may belong to a uv workspace, and `uv workspace dir` could not "
+                "name its root. Update uv, then validate again."
+            )
     if root is not None:
         # uv reads a relative UV_PROJECT_ENVIRONMENT from the workspace root, too.
         found = [root / (os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv")]
@@ -133,9 +148,10 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
 
     try:
         proc = await asyncio.create_subprocess_exec(
-            "uv",
+            program("uv", output_dir),
             "sync",
             cwd=output_dir.resolve(),
+            env=program_env(output_dir),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -163,11 +179,12 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
     The command is wrapped with sandbox-exec on macOS to restrict
     network access and filesystem writes outside the output directory.
     """
-    base_cmd = [*UV_RUN, "python", "-c", "from server import mcp"]
+    base_cmd = [program("uv", output_dir), *UV_RUN, "python", "-c", "from server import mcp"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=output_dir.resolve(),
+        env=program_env(output_dir),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -191,11 +208,12 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    base_cmd = [*UV_RUN, "pytest", "test_server.py", "-v", "--tb=short"]
+    base_cmd = [program("uv", output_dir), *UV_RUN, "pytest", "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=output_dir.resolve(),
+        env=program_env(output_dir),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )

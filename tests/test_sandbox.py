@@ -21,8 +21,8 @@ class TestSandboxedCommand:
         ):
             mock_sys.platform = "darwin"
             cmd = sandboxed_command(["uv", "run", "python"], tmp_path)
-            assert cmd[0] == "sandbox-exec"
-            assert cmd[1] == "-p"
+            assert cmd[0] == "/usr/bin/sandbox-exec"
+            assert cmd[3] == "-p"
             assert "uv" in cmd
             assert "run" in cmd
             assert "python" in cmd
@@ -48,8 +48,8 @@ class TestSandboxedCommand:
         ):
             mock_sys.platform = "darwin"
             cmd = sandboxed_command(["uv", "run"], tmp_path)
-            profile = cmd[2]  # The -p argument
-            assert str(tmp_path.resolve()) in profile
+            assert cmd[1:3] == ["-D", f"OUTPUT_DIR={tmp_path.resolve()}"]
+            assert '(subpath (param "OUTPUT_DIR"))' in cmd[4]
 
     def test_profile_denies_network(self, tmp_path: Path):
         with (
@@ -58,7 +58,7 @@ class TestSandboxedCommand:
         ):
             mock_sys.platform = "darwin"
             cmd = sandboxed_command(["uv", "run"], tmp_path)
-            profile = cmd[2]
+            profile = cmd[4]
             assert "(deny network*)" in profile
 
     def test_profile_allows_dev_null_writes(self, tmp_path: Path):
@@ -68,7 +68,7 @@ class TestSandboxedCommand:
         ):
             mock_sys.platform = "darwin"
             cmd = sandboxed_command(["uv", "run"], tmp_path)
-            profile = cmd[2]
+            profile = cmd[4]
             assert '(literal "/dev/null")' in profile
 
 
@@ -103,7 +103,7 @@ def test_uv_runs_in_the_sandbox_wherever_the_users_cache_is():
         for setting in ({}, {"UV_CACHE_DIR": str(users_cache)}, {"XDG_CACHE_HOME": str(area)}):
             # The sandbox rules are written under the same settings that uv runs with.
             with patch.dict(os.environ, {**clean, **setting}, clear=True):
-                result = run(*UV_RUN, "python", "-c", "print('ran')")
+                result = run("uv", *UV_RUN, "python", "-c", "print('ran')")
                 assert (result.returncode, result.stdout) == (0, "ran\n"), result.stderr
                 assert run("touch", str(users_cache / "written")).returncode != 0
         assert list(users_cache.iterdir()) == []

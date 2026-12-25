@@ -82,15 +82,33 @@ async def test_a_folder_without_a_project(tmp_path: Path, monkeypatch) -> None:
     assert await project_environment(server) == active
 
 
-async def test_a_uv_without_the_command_and_no_uv(tmp_path: Path) -> None:
+async def test_a_uv_without_the_command_and_no_uv(tmp_path: Path, monkeypatch) -> None:
     (tmp_path / "pyproject.toml").write_text(PROJECT)
     environment = _environment(tmp_path / ".venv")
     old = AsyncMock(returncode=2)
     old.communicate.return_value = (b"", b"unrecognized subcommand")
     with patch("asyncio.create_subprocess_exec", return_value=old):
         assert await project_environment(tmp_path) == environment
-    with patch("asyncio.create_subprocess_exec", side_effect=FileNotFoundError):
-        assert await project_environment(tmp_path) is None
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(FileNotFoundError, match="uv was not found"):
+        await project_environment(tmp_path)
+
+
+async def test_an_old_uv_does_not_blame_a_member_for_the_missing_environment(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from mcpforge.mcp_server import validate
+
+    member = _workspace(tmp_path)
+    _environment(tmp_path / ".venv")
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    old = AsyncMock(returncode=2)
+    old.communicate.return_value = (b"", b"unrecognized subcommand")
+    with patch("asyncio.create_subprocess_exec", return_value=old):
+        result = await validate("member")
+
+    assert member.is_dir() and result["validation_mode"] == "not_run"
+    assert "Update uv" in result["errors"][0] and "uv sync" not in result["errors"][0]
 
 
 async def test_validate_really_uses_an_environment_elsewhere(tmp_path: Path, monkeypatch) -> None:

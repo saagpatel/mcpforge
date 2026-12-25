@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from mcpforge.validator_ts import (
     TypeScriptWriteOnlyResult,
     _parse_vitest_counts,
@@ -10,6 +12,12 @@ from mcpforge.validator_ts import (
     run_tests_ts,
     validate_server_ts,
 )
+
+
+@pytest.fixture(autouse=True)
+def _plain_program_names(monkeypatch) -> None:
+    """These tests start nothing, so they need no uv or npm on this machine."""
+    monkeypatch.setattr("mcpforge.validator_ts.program", lambda name, project=None: name)
 
 
 def _mock_process(

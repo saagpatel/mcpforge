@@ -15,7 +15,7 @@ from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
 from mcpforge.profiles import apply_generation_profiles
 from mcpforge.providers import create_provider_client, provider_capabilities
-from mcpforge.sandbox import bundled_ruff
+from mcpforge.sandbox import bundled_ruff, program_env
 from mcpforge.validator import check_lint
 from mcpforge.writer import write_server
 
@@ -108,15 +108,17 @@ def test_doctor_reports_provider_capabilities(tmp_path: Path) -> None:
 
 
 def test_doctor_needs_no_ruff_or_pytest_on_path(tmp_path: Path) -> None:
-    def only_uv(name: str) -> str | None:
-        return name if name in {"uv", bundled_ruff()} else None
+    def only_uv(name: str) -> str:
+        if name != "uv":
+            raise FileNotFoundError(name)
+        return name
 
     def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         assert command in (["uv", "--version"], [bundled_ruff(), "--version"])
         return subprocess.CompletedProcess(command, 0, stdout="1.0", stderr="")
 
     with (
-        patch("mcpforge.doctor.shutil.which", side_effect=only_uv),
+        patch("mcpforge.doctor.program", side_effect=only_uv),
         patch("mcpforge.doctor.subprocess.run", side_effect=run),
     ):
         result = run_doctor(tmp_path)
@@ -146,7 +148,7 @@ def test_a_ruff_file_in_the_current_folder_never_runs(
 
 
 def test_command_version_reports_missing_command_without_lookup() -> None:
-    with patch("mcpforge.doctor.shutil.which", return_value=None) as which:
+    with patch("mcpforge.doctor.program", side_effect=FileNotFoundError) as which:
         result = _command_version("missing-tool", "--version")
 
     which.assert_called_once_with("missing-tool")
@@ -161,7 +163,7 @@ def test_command_version_reports_missing_command_without_lookup() -> None:
 
 def test_command_version_reports_os_error_detail() -> None:
     with (
-        patch("mcpforge.doctor.shutil.which", return_value="/bin/demo"),
+        patch("mcpforge.doctor.program", return_value="/bin/demo"),
         patch("mcpforge.doctor.subprocess.run", side_effect=OSError("cannot execute")),
     ):
         result = _command_version("demo", "--version")
@@ -175,7 +177,7 @@ def test_command_version_reports_os_error_detail() -> None:
 def test_command_version_reports_timeout_detail() -> None:
     timeout = subprocess.TimeoutExpired(["demo", "--version"], timeout=10)
     with (
-        patch("mcpforge.doctor.shutil.which", return_value="/bin/demo"),
+        patch("mcpforge.doctor.program", return_value="/bin/demo"),
         patch("mcpforge.doctor.subprocess.run", side_effect=timeout),
     ):
         result = _command_version("demo", "--version")
@@ -193,13 +195,14 @@ def test_command_version_reports_nonzero_exit_with_detail() -> None:
         stderr="stderr detail\n",
     )
     with (
-        patch("mcpforge.doctor.shutil.which", return_value="/bin/demo"),
+        patch("mcpforge.doctor.program", return_value="/bin/demo"),
         patch("mcpforge.doctor.subprocess.run", return_value=completed) as run,
     ):
         result = _command_version("demo", "--version")
 
     run.assert_called_once_with(
-        ["demo", "--version"],
+        ["/bin/demo", "--version"],
+        env=program_env(),
         capture_output=True,
         text=True,
         timeout=10,

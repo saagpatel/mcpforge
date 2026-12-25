@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from mcpforge.models import ValidationNotRunResult, ValidationResult
+from mcpforge.sandbox import program, program_env
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +54,10 @@ async def npm_install(output_dir: Path) -> str | None:
     """
     try:
         proc = await asyncio.create_subprocess_exec(
-            "npm",
+            program("npm", output_dir),
             "install",
             cwd=output_dir.resolve(),
+            env=program_env(output_dir),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -82,10 +84,11 @@ async def check_types(output_dir: Path) -> tuple[bool, list[str]]:
     Returns (ok, error_lines).
     """
     proc = await asyncio.create_subprocess_exec(
-        "npx",
+        program("npx", output_dir),
         "tsc",
         "--noEmit",
         cwd=output_dir.resolve(),
+        env=program_env(output_dir),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
@@ -108,10 +111,11 @@ async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns (all_passed, tests_run, tests_failed, output_text).
     """
     proc = await asyncio.create_subprocess_exec(
-        "npx",
+        program("npx", output_dir),
         "vitest",
         "run",
         cwd=output_dir.resolve(),
+        env=program_env(output_dir),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )

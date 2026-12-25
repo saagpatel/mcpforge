@@ -23,6 +23,12 @@ SYNTAX_ERROR = "from fastmcp import FastMCP\nmcp = FastMCP('Test'\n"  # unclosed
 LINT_ERROR = "import os\nfrom fastmcp import FastMCP\n\nmcp = FastMCP('Test')\n"  # unused import
 
 
+@pytest.fixture(autouse=True)
+def _plain_program_names(monkeypatch) -> None:
+    """These tests start nothing, so they need no uv or npm on this machine."""
+    monkeypatch.setattr("mcpforge.validator.program", lambda name, project=None: name)
+
+
 def make_plan(external_packages: list[str] | None = None) -> ServerPlan:
     return ServerPlan(
         name="Test",

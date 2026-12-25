@@ -2,7 +2,6 @@
 
 import os
 import platform
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,16 +11,18 @@ from typing import Any
 
 from mcpforge.api_client import DEFAULT_MODEL
 from mcpforge.providers import DEFAULT_PROVIDER, list_provider_capabilities
-from mcpforge.sandbox import bundled_ruff
+from mcpforge.sandbox import bundled_ruff, program, program_env
 
 
 def _command_version(command: str, *args: str) -> dict[str, Any]:
-    path = shutil.which(command)
-    if not path:
+    try:
+        path = command if os.path.isabs(command) else program(command)
+    except FileNotFoundError:
         return {"name": command, "ok": False, "path": "", "version": "", "detail": "not found"}
     try:
         result = subprocess.run(
-            [command, *args],
+            [path, *args],
+            env=program_env(),
             capture_output=True,
             text=True,
             timeout=10,

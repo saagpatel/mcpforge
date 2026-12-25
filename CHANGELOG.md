@@ -13,8 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file in the current folder. Such a file could make the server listen on the network
   instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
   `FASTMCP_ENV_FILE`.
-- Validation and `doctor` start the installed `ruff` by its full path. With the current
-  folder on `PYTHONPATH`, a `ruff.py` there could run instead.
+- Validation and `doctor` start the `ruff` installed with mcpforge by its full path, so a
+  `ruff.py` or another copy cannot run instead. A project's ruff settings can no longer
+  make it write files.
+- `uv`, `npm` and `npx` are never taken from the project or from a relative `PATH` entry.
+- Quotes in a project's folder name can no longer add rules to the macOS sandbox.
 
 ### Fixed
 
