@@ -257,16 +257,22 @@ async def update(
 
 @mcp.tool
 async def validate(server_path: str) -> dict:
-    """Validate an existing MCP server. Returns detailed validation results."""
+    """Validate an existing MCP server. Returns detailed validation results.
+
+    A Python project needs its dependencies installed first (`uv sync` in its folder).
+    """
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
     if (out_dir / "src" / "server.ts").exists() and not (out_dir / "server.py").exists():
         result = await validate_server_ts(out_dir)
+    elif (out_dir / ".venv").is_dir():
+        result = await validate_server(out_dir)
     else:
-        sync_err = await uv_sync(out_dir)
-        result = (
-            ValidationNotRunResult(errors=[sync_err])
-            if sync_err
-            else await validate_server(out_dir)
+        # Installing runs the project's build code outside the sandbox, so not from here.
+        result = ValidationNotRunResult(
+            errors=[
+                "The project's dependencies are not installed. Installing can run code from "
+                "the project: review it, run `uv sync` in its folder, then validate again."
+            ]
         )
     response = {
         "valid": _validation_passed(result),

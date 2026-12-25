@@ -675,9 +675,9 @@ async def test_validate_failed_pytest_verdict(tmp_path, monkeypatch, output, exp
 
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     (tmp_path / "server.py").write_text(VALID_SERVER)
+    (tmp_path / ".venv").mkdir()
     proc = FakeProcess(returncode=1, stdout=output)
     with (
-        patch("mcpforge.mcp_server.uv_sync", return_value=None),
         patch("mcpforge.validator.check_lint", return_value=[]),
         patch("mcpforge.validator.check_import", return_value=(True, "")),
         patch("asyncio.create_subprocess_exec", return_value=proc),

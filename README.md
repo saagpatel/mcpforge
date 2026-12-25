@@ -137,7 +137,7 @@ Workspace paths are resolved against `MCPFORGE_WORKSPACE` and confined to it. Pr
 | `generate` | Generate a FastMCP server | By default, writes files, installs dependencies, and executes generated code during validation. `dry_run` returns the plan and dry-run flag without writing files. `no_execute` writes files and skips installation and execution. | API call except OpenAPI dry runs | `description`, `transport`, `output_path`, `model`, `provider`, `language`, `template`, `from_openapi`, `multi_file`, `no_execute`, `strict`, `dry_run`, `auth_profile`, `middleware_profiles` |
 | `update` | Apply a natural-language change to an existing Python server | Replaces the server and test files. Validation after replacement installs dependencies and executes generated code. | API call | `server_path`, `request`, `model`, `provider` |
 | `plan` | Extract the structured server plan without generating code | no | API call | `description`, `transport`, `model`, `provider` |
-| `validate` | Python runs syntax, security, lint, import, and pytest checks. TypeScript runs `tsc --noEmit` and Vitest. | installs dependencies with `uv sync` or `npm install` and executes generated code | none | `server_path` |
+| `validate` | Python runs syntax, security, lint, import, and pytest checks. TypeScript runs `tsc --noEmit` and Vitest. | executes generated code. TypeScript installs dependencies with `npm install` first; a Python project needs `uv sync` run in its folder before | none | `server_path` |
 | `inspect` | Summarize a generated server without executing it | no | none | `server_path` |
 | `doctor` | Check local prerequisites and provider readiness | creates and removes a temporary workspace file | none | `workspace_path` |
 | `list_generated_servers` | List mcpforge-generated servers in a workspace | no | none | `workspace_path`, `recursive` |
@@ -267,6 +267,7 @@ The current package version is 0.4.0, published to PyPI as `fastmcp-builder`. It
 ### Known risks
 
 - Generated code runs during ordinary validation. macOS uses `sandbox-exec` when available; non-macOS validation runs without that sandbox. Review generated code before use.
+- Installing dependencies is never sandboxed and can run the project's own code. `mcpforge validate` and `update` run `uv sync`, and TypeScript validation runs `npm install`. Review a project that isn't yours first. The MCP server's `validate` tool doesn't install Python dependencies.
 - Python `--no-execute` performs static syntax, security, and lint checks only; imports and generated tests do not run. Static results are not proof of runtime behavior.
 - The update command currently handles Python servers. TypeScript validation is narrower than the Python validation pipeline and does not use the Python lint or security stages.
 - Provider compatibility and deployment readiness depend on the selected provider and environment. See [the provider matrix](docs/PROVIDER-MATRIX.md).

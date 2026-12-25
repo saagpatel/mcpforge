@@ -48,8 +48,10 @@ change is that new servers and every bundled example now ask for
   `config.json` too. Update client settings when you regenerate a server.
 - TypeScript generation with a transport other than stdio is refused. It used to go
   on although the generated server only speaks stdio.
-- The MCP server's `validate` tool installs the project's dependencies first
-  (`uv sync`, outside the sandbox).
+- The MCP server's `validate` tool no longer installs a Python project's dependencies.
+  Installing can run the project's own build code. Without a `.venv` it reports
+  `not_run` and asks you to review the project and run `uv sync`. Servers that
+  mcpforge generated and installed validate as before.
 - `mcpforge inspect` lists every function under a decorator called `tool`, on any
   object. `tools.unsure` holds the names it cannot settle from the decorator, and
   `tools.parse_error` says why a file could not be parsed.
