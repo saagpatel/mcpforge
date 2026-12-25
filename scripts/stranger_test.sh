@@ -38,6 +38,10 @@ unset ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY OPENWEATHER_API_KEY
 # cache makes repeat runs fast; some sandboxes cannot write the default one).
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$WORK/uv-cache}"
 
+# Keep every uv project sync inside the temp folder, even when the caller has
+# UV_PROJECT_ENVIRONMENT pointing at a shared environment.
+export UV_PROJECT_ENVIRONMENT="$WORK/weather-server/.venv"
+
 echo "== folder: $WORK"
 echo "== installing: $TARGET"
 uv venv --quiet --python 3.12 venv

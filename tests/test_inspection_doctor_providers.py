@@ -276,7 +276,16 @@ def test_inspect_safeforge_tool():
 )
 def test_inspect_registered_tool_name(tmp_path, arguments, expected):
     (tmp_path / "server.py").write_text(f"@mcp.tool({arguments})\ndef internal(): pass\n")
-    assert inspect_server(tmp_path)["tools"] == {"names": [expected], "count": 1}
+    result = inspect_server(tmp_path)
+    assert result["tools"] == {"names": [expected], "count": 1}
+    dynamic = arguments in {'"prefix" + suffix', "name=PUBLIC_NAME", 'name="prefix" + suffix'}
+    assert (
+        any(
+            "not a string literal" in str(u)
+            for u in result["tools"].get("uncertain", []) or result.get("uncertain", [])
+        )
+        == dynamic
+    )
 
 
 def test_inspect_tools_in_module_and_class_bodies(tmp_path):

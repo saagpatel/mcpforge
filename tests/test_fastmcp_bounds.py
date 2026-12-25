@@ -70,3 +70,34 @@ def test_every_template_that_names_fastmcp_as_a_dependency_has_the_limit() -> No
         text = template.read_text(encoding="utf-8")
         if re.search(r'"fastmcp\b[^"]*"', text):
             assert REQUIRED in text, template.name
+
+
+def _fastmcp_json_dependencies(path: Path) -> list[str]:
+    import json
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return list(data.get("environment", {}).get("dependencies", []))
+
+
+def test_every_example_fastmcp_json_lists_the_bounded_requirement() -> None:
+    files = [
+        path
+        for path in (ROOT / "examples").rglob("fastmcp.json")
+        if not SKIP_PARTS.intersection(path.relative_to(ROOT).parts)
+    ]
+    assert files, "expected bundled examples with a fastmcp.json"
+    bad = [
+        path.relative_to(ROOT).as_posix()
+        for path in files
+        if REQUIRED not in _fastmcp_json_dependencies(path)
+    ]
+    assert not bad, f"fastmcp.json without {REQUIRED!r} in environment.dependencies: {bad}"
+
+
+def test_fastmcp_json_check_rejects_bare_and_missing_requirements(tmp_path: Path) -> None:
+    bare = tmp_path / "bare.json"
+    bare.write_text('{"environment": {"dependencies": ["fastmcp"]}}', encoding="utf-8")
+    missing = tmp_path / "missing.json"
+    missing.write_text('{"environment": {"dependencies": []}}', encoding="utf-8")
+    assert REQUIRED not in _fastmcp_json_dependencies(bare)
+    assert REQUIRED not in _fastmcp_json_dependencies(missing)

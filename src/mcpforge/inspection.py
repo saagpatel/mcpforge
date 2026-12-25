@@ -41,8 +41,21 @@ def _tool_name(decorator: ast.expr, function: str) -> str:
     return function
 
 
-def _decorated_tools(tree: ast.Module) -> tuple[set[str], set[tuple[int, int]]]:
+def _has_dynamic_name(decorator: ast.expr) -> bool:
+    """True when a name is supplied but cannot be read as a string literal."""
+    if not isinstance(decorator, ast.Call):
+        return False
+    name = next((kw.value for kw in decorator.keywords if kw.arg in {"name", "name_or_fn"}), None)
+    if name is None and decorator.args:
+        name = decorator.args[0]
+    return name is not None and not (isinstance(name, ast.Constant) and isinstance(name.value, str))
+
+
+def _decorated_tools(
+    tree: ast.Module,
+) -> tuple[set[str], set[tuple[int, int]], list[str]]:
     names: set[str] = set()
+    dynamic: list[str] = []
     exempt_attributes = [
         node
         for node in ast.walk(tree)
@@ -59,12 +72,21 @@ def _decorated_tools(tree: ast.Module) -> tuple[set[str], set[tuple[int, int]]]:
                 if isinstance(target, ast.Attribute) and target.attr == "tool":
                     names.add(_tool_name(decorator, node.name))
                     exempt_attributes.append(target)
+                    if _has_dynamic_name(decorator):
+                        dynamic.append(
+                            f"Line {decorator.lineno}: the registered name of {node.name!r} "
+                            "is not a string literal, so it may differ from the function name"
+                        )
 
-    return names, {
-        (attr.end_lineno, attr.end_col_offset)
-        for attr in exempt_attributes
-        if attr.end_lineno is not None and attr.end_col_offset is not None
-    }
+    return (
+        names,
+        {
+            (attr.end_lineno, attr.end_col_offset)
+            for attr in exempt_attributes
+            if attr.end_lineno is not None and attr.end_col_offset is not None
+        },
+        sorted(dynamic),
+    )
 
 
 def _fallback_tools(code: str) -> tuple[set[str], set[tuple[int, int]]]:
@@ -120,10 +142,11 @@ def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
         location = f" on line {exc.lineno}" if exc.lineno else ""
         file_issue = f"Syntax error{location}: {exc.msg}"
         names, exempt = _fallback_tools(code)
+        dynamic: list[str] = []
     else:
-        names, exempt = _decorated_tools(tree)
+        names, exempt, dynamic = _decorated_tools(tree)
 
-    reasons: list[str] = []
+    reasons: list[str] = list(dynamic)
     try:
         reasons.extend(_token_issues(code, exempt))
     except (tokenize.TokenError, SyntaxError) as exc:
