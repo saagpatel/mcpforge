@@ -20,7 +20,7 @@ from pathlib import Path
 
 from mcpforge.models import (
     KNOWN_PACKAGES,
-    NO_TEST_RESULT,
+    NO_FAILED_TEST,
     ServerPlan,
     ValidationNotRunResult,
     ValidationResult,
@@ -514,8 +514,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
-    if not tests_passed and tests_run == 0:
-        errors.append(NO_TEST_RESULT)
+    if not tests_passed and tests_failed == 0:
+        errors.append(NO_FAILED_TEST)
 
     return ValidationResult(
         syntax_ok=True,

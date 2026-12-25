@@ -55,11 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 - `validate` answers at once for a folder without a server, and for one where `server.py`
   or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
-- `validate` says so when no test passed or failed, and shows the end of their output. A
-  Vitest that fails without a message no longer counts as a success. The MCP server's
-  `validate` returns `errors` and `test_output` when validation ran.
-- Messages with square brackets are printed as they are. They could end `validate` with
-  an error of its own.
+- `validate` says so when a test run fails without a failed test, and shows the end of the
+  output. A Vitest that fails without a message no longer counts as a success. The MCP
+  server's `validate` returns `errors` and `test_output` when validation ran.
+- The command line prints names, paths and messages as they are. Square brackets in them
+  could end it with an error of its own, and control characters reached the terminal.
 
 ### Security
 

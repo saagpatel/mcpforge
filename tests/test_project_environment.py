@@ -19,7 +19,7 @@ from click.testing import CliRunner
 from mcpforge import validator
 from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
-from mcpforge.models import NO_TEST_RESULT
+from mcpforge.models import NO_FAILED_TEST
 from mcpforge.validator import (
     _matches,
     _python,
@@ -189,7 +189,7 @@ async def test_a_pytest_from_elsewhere_does_not_stand_in(tmp_path: Path, monkeyp
     assert result["import_ok"] is True
     assert result["valid"] is result["tests_ok"] is False
     assert result["environment"] == str(environment)
-    assert result["errors"] == [NO_TEST_RESULT]
+    assert result["errors"] == [NO_FAILED_TEST]
     assert f"pytest is not installed in {environment}" in result["test_output"]
 
 
@@ -280,20 +280,25 @@ async def test_the_installed_pytest_runs_and_no_other(
 
 def _system_python(prefix: Path) -> Path:
     """A Python installation of its own: a copied program, the real standard library, and
-    its own folder for packages."""
+    its own folder for packages, which is not the same on every system. Returns the
+    program; pytest is installed."""
     library = Path(os.__file__).parent
-    packages = _packages(prefix)
-    packages.mkdir(parents=True)
+    copied = prefix / library.relative_to(library.parent.parent)
+    copied.mkdir(parents=True)
     for path in library.iterdir():
-        if path.name != "site-packages":
-            (packages.parent / path.name).symlink_to(path)
+        if path.name not in ("site-packages", "dist-packages"):
+            (copied / path.name).symlink_to(path)
     for path in library.parent.glob("libpython*"):
-        shutil.copy(path, prefix / "lib")
+        shutil.copy(path, copied.parent)
     (prefix / "bin").mkdir()
     program = prefix / "bin" / library.name
     shutil.copy(Path(sys.executable).resolve(), program)
-    if subprocess.run([program, "-c", ""], capture_output=True, timeout=60).returncode:
-        pytest.skip("this Python cannot be copied")
+    show = [program, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"]
+    asked = subprocess.run(show, capture_output=True, text=True, timeout=60)
+    packages = Path(asked.stdout.strip())
+    if asked.returncode or not packages.is_relative_to(prefix):
+        pytest.skip(f"this Python cannot be copied: {packages} {asked.stderr[-200:]}")
+    _link_pytest(packages)
     return program
 
 
@@ -307,7 +312,7 @@ async def test_a_pytest_the_environment_only_inherits_does_not_count(
         python = str(_system_python(project / source))
     else:
         monkeypatch.setenv("PYTHONUSERBASE", str(project / source))
-    _link_pytest(_packages(project / source))
+        _link_pytest(_packages(project / source))
     environment = project / ".venv"
     command = ["uv", "venv", "-q", "--system-site-packages", "--python", python, str(environment)]
     subprocess.run(command, check=True, timeout=60)
@@ -362,7 +367,6 @@ async def test_the_environments_own_pytest_comes_before_the_users(
     """In a plain Python, the user's packages come first on the module path."""
     system = project / "system"
     (system / "bin" / "python3").symlink_to(_system_python(system))
-    _link_pytest(_packages(system))
     users = _packages(project / "user") / "pytest"
     users.mkdir(parents=True)
     (users / "__init__.py").touch()
@@ -375,7 +379,7 @@ async def test_the_environments_own_pytest_comes_before_the_users(
 
     result = await validate(str(project))
 
-    assert (result["tests_run"], result["tests_failed"]) == (1, 1), result["errors"]
+    assert (result["tests_run"], result["tests_failed"]) == (1, 1), result["test_output"]
 
 
 @pytest.mark.parametrize("active", [True, False])
