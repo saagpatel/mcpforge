@@ -10,9 +10,9 @@ from typing import Any
 
 def read_optional_json_object(path: Path, *, validate_mcp_servers: bool = False) -> dict[str, Any]:
     """Read a project config, allowing a missing file but reporting unusable content."""
-    if path.exists() and not path.is_file():  # reading a pipe would wait forever
-        raise ValueError(f"Invalid {path}: not a regular file")
     try:
+        if path.exists() and not path.is_file():  # reading a pipe would wait forever
+            raise ValueError("not a regular file")
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}

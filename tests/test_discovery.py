@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from mcpforge.discovery import find_servers
+from mcpforge.utils import read_optional_json_object
 
 
 def _make_python_server(root: Path, name: str, tool_count: int = 2, has_tests: bool = True) -> Path:
@@ -92,6 +93,23 @@ class TestFindServers:
         os.mkfifo(other / "config.json")
 
         assert [server.name for server in find_servers(tmp_path)] == ["good"]
+
+    @pytest.mark.skipif(
+        not hasattr(os, "geteuid") or os.geteuid() == 0, reason="permissions don't apply"
+    )
+    @pytest.mark.parametrize("locked", ["other", "other/src", "other/src/server.ts"])
+    def test_a_locked_folder_does_not_hide_the_others(self, tmp_path, locked):
+        _make_python_server(tmp_path, "good")
+        other = _make_ts_server(tmp_path, "other")
+        mode = (tmp_path / locked).stat().st_mode
+        (tmp_path / locked).chmod(0)
+        try:
+            assert [server.name for server in find_servers(tmp_path)] == ["good"]
+            if locked == "other":
+                with pytest.raises(ValueError, match="Cannot read .*config.json"):
+                    read_optional_json_object(other / "config.json")
+        finally:
+            (tmp_path / locked).chmod(mode)
 
     def test_ignores_dir_without_server_file(self, tmp_path):
         d = tmp_path / "incomplete"

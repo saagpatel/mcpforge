@@ -41,9 +41,9 @@ def find_servers(
         dir_path = cfg_path.parent
         server_py = dir_path / "server.py"
         server_ts = dir_path / "src" / "server.ts"
-        if not (server_py.is_file() or server_ts.is_file()):
-            continue
         try:
+            if not (server_py.is_file() or server_ts.is_file()):
+                continue
             data = read_optional_json_object(cfg_path, validate_mcp_servers=True)
             if "mcpServers" not in data:
                 continue
