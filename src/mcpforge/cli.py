@@ -3,6 +3,7 @@
 import asyncio
 import importlib.resources
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,13 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links, strip_code_fences
-from mcpforge.validator import check_plan_conformance, entry_point, uv_sync, validate_server
+from mcpforge.validator import (
+    check_plan_conformance,
+    entry_point,
+    sync_project,
+    uv_sync,
+    validate_server,
+)
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -74,6 +81,12 @@ def _print_json(data: Any) -> None:
     click.echo(json.dumps(data, indent=2, sort_keys=True))
 
 
+def _visible(text: str) -> str:
+    """For the terminal: control characters as text, so that printed output cannot use them."""
+    text = text.replace("\r\n", "\n")
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", lambda found: ascii(found[0])[1:-1], text)
+
+
 def _validation_result_dict(result: ValidationResult) -> dict[str, Any]:
     """Serialize validation state for CLI and MCP output."""
     return {
@@ -87,6 +100,7 @@ def _validation_result_dict(result: ValidationResult) -> dict[str, Any]:
         "tests_failed": result.tests_failed,
         "errors": result.errors,
         "environment": result.environment,
+        "test_output": result.failed_output,
         **(
             {"validation_mode": result.validation_mode, "tests_status": "not_run"}
             if isinstance(result, ValidationNotRunResult)
@@ -168,7 +182,9 @@ def _display_results(
         lines.append("")
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
-            lines.append(f"  {escape(err)}")
+            lines.append(f"  {escape(_visible(err))}")
+    if result.tests_run == 0 and result.failed_output:
+        lines.extend(["", "Test output:", escape(_visible(result.failed_output))])
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -492,7 +508,7 @@ async def _run_update(
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-        sync_err = await uv_sync(output_dir)
+        sync_err = await sync_project(output_dir)
         if sync_err:
             result = ValidationNotRunResult(errors=[sync_err])
         else:
@@ -545,7 +561,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         if typescript:
             result = await validate_server_ts(output_dir)
         else:
-            sync_err = await uv_sync(output_dir)
+            sync_err = await sync_project(output_dir)
             result = (
                 ValidationNotRunResult(errors=[sync_err])
                 if sync_err
@@ -563,7 +579,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
             result = await validate_server_ts(output_dir)
         else:
             task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-            sync_err = await uv_sync(output_dir)
+            sync_err = await sync_project(output_dir)
             if sync_err:
                 result = ValidationNotRunResult(errors=[sync_err])
             else:
@@ -595,7 +611,10 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if result.errors:
         for err in result.errors:
-            console.print(f"  [yellow]{escape(err)}[/yellow]")
+            console.print(f"  [yellow]{escape(_visible(err))}[/yellow]")
+    if result.tests_run == 0 and result.failed_output:
+        console.print("Test output:")
+        console.print(_visible(result.failed_output), markup=False, highlight=False)
 
     if not _validation_passed(result):
         raise SystemExit(1)

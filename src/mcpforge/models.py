@@ -255,6 +255,16 @@ class ValidationResult(BaseModel):
         """Legacy flag for passed tests or no output; not proof that tests ran."""
         return self.tests_passed or (self.tests_run == 0 and not self.test_output)
 
+    @property
+    def failed_output(self) -> str:
+        """The end of what the tests printed, unless they passed. For the user only: it can
+        hold anything the project logs, and self-heal sends `errors` to the model provider."""
+        return "" if self.tests_passed else self.test_output[-4000:]
+
+
+# In `errors` in place of the output itself, for the reason above.
+NO_TEST_RESULT = "No test passed or failed. See test_output."
+
 
 class ValidationNotRunResult(ValidationResult):
     """Validation stopped before checks ran, for example after install failure."""

@@ -385,11 +385,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=0.87.0" },
+    { name = "anthropic", specifier = ">=0.87.0,<1" },
     { name = "click", specifier = ">=8.1.0" },
     { name = "fastmcp", specifier = ">=3.4.10,<4" },
     { name = "jinja2", specifier = ">=3.1.6" },
-    { name = "openai", specifier = ">=2.36.0" },
+    { name = "openai", specifier = ">=2.36.0,<4" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rich", specifier = ">=15.0.0" },

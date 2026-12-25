@@ -17,8 +17,14 @@ import tomllib
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationNotRunResult, ValidationResult
-from mcpforge.sandbox import ruff_command, ruff_env, run_command, sandboxed_command
+from mcpforge.models import (
+    KNOWN_PACKAGES,
+    NO_TEST_RESULT,
+    ServerPlan,
+    ValidationNotRunResult,
+    ValidationResult,
+)
+from mcpforge.sandbox import RUFF_MISSING, ruff_command, ruff_env, run_command, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -61,11 +67,11 @@ def check_lint(file_path: Path) -> list[str]:
     except subprocess.TimeoutExpired:
         return ["Lint check timed out after 30 seconds"]
     except OSError:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
+        return [RUFF_MISSING]
     if result.returncode == 0:
         return []
     if "No module named ruff" in result.stderr:
-        return ["ruff unavailable; install the project dependencies to run lint checks"]
+        return [RUFF_MISSING]
     try:
         violations = json.loads(result.stdout)
         return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
@@ -117,9 +123,13 @@ def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
     return row[-1]
 
 
+def _projects(folder: Path) -> list[Path]:
+    return [path for path in (folder, *folder.parents) if (path / "pyproject.toml").is_file()]
+
+
 def _project_root(folder: Path) -> Path | None:
     """The nearest project, or the uv workspace that lists it as a member."""
-    projects = [path for path in (folder, *folder.parents) if (path / "pyproject.toml").is_file()]
+    projects = _projects(folder)
     # uv takes only a folder with a [project] and without a workspace of its own as a member.
     if len(projects) > 1 and _tables(projects[0]) == (True, None):
         workspace = _tables(projects[1])[1] or {}
@@ -261,24 +271,29 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
     return (True, "") if status == 0 else (False, stderr.strip())
 
 
+async def sync_project(output_dir: Path) -> str | None:
+    """uv_sync for a project; without a pyproject.toml there is nothing to install."""
+    return await uv_sync(output_dir) if _projects(output_dir.resolve()) else None
+
+
 # Runs the pytest that is installed in the environment itself, not a pytest.py of the project or
 # one from the user's or the system's packages. `python -m pytest` looks in the project folder
-# first, and an editable project can be on the module path as well. So: no current folder, the
-# standard library first for the imports here, then the folder that pytest is installed in.
+# first, and an editable project can be on the module path as well. So: no current folder, and
+# right after the standard library the folder that pytest is installed in.
 # Unlike ruff's, this start is not isolated (-I): the environment, its settings and the user's
 # packages are what the project runs with, and its own code runs in this sandbox anyway.
 _RUN_PYTEST = """\
 import os, sys
-library = os.path.dirname(os.__file__)
-standard = [p for p in sys.path if p in (library, os.path.join(library, "lib-dynload"))]
-sys.path[:] = standard + [p for p in sys.path if p and p not in standard]
+sys.path[:] = [p for p in sys.path if p]
 import runpy, sysconfig
 from importlib import metadata
 own = [sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]
 found = next(iter(metadata.distributions(name="pytest", path=own)), None)
 if found is None:
     sys.exit("No module named pytest")
-sys.path.insert(len(standard), str(found.locate_file("")))
+library = os.path.dirname(os.__file__)
+place = sys.path.index(library) + 1 if library in sys.path else 0
+sys.path.insert(place, str(found.locate_file("")))
 runpy.run_module("pytest", run_name="__main__", alter_sys=True)
 """
 
@@ -309,7 +324,8 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
     if status and output.strip().endswith("No module named pytest"):
         output = (
             f"pytest is not installed in {environment} itself. Add it to the project's "
-            "development dependencies and run `uv sync` in its folder."
+            "development dependencies and run `uv sync` in its folder, or install pytest "
+            "into that environment."
         )
     plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
     summaries = re.findall(r"^(?:=+ )?(\d+ [^\n]+?) in [\d.]+s\b", plain_output, re.MULTILINE)
@@ -473,7 +489,7 @@ async def validate_server(
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
     if not tests_passed and tests_run == 0:
-        errors.append(test_output)  # it ended before any test had a result
+        errors.append(NO_TEST_RESULT)
 
     return ValidationResult(
         syntax_ok=True,

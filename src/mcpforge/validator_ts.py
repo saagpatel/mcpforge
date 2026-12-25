@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from mcpforge.models import ValidationNotRunResult, ValidationResult
+from mcpforge.models import NO_TEST_RESULT, ValidationNotRunResult, ValidationResult
 from mcpforge.sandbox import run_command
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,8 @@ async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:
         return False, 0, 0, "Tests timed out after 120 seconds"
     except OSError as exc:
         return False, 0, 0, f"Could not start vitest: {exc}"
+    if status and not output.strip():
+        output = f"Vitest exited with status {status}"
     tests_run, tests_failed_count = _parse_vitest_counts(output)
     return status == 0, tests_run, tests_failed_count, output
 
@@ -127,6 +129,8 @@ async def validate_server_ts(output_dir: Path, *, skip_execution: bool = False) 
 
     # Step 3: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests_ts(output_dir)
+    if not tests_passed and tests_run == 0:
+        errors.append(NO_TEST_RESULT)
 
     return ValidationResult(
         syntax_ok=True,

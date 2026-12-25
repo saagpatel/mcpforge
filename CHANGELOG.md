@@ -38,8 +38,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python validation chooses one environment and runs the import check and the tests with
   its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
   reported; a `pytest` from elsewhere could run before. The result names the
-  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps, and
-  a file named in `UV_ENV_FILE` is no longer read: export those variables instead.
+  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps:
+  install the package instead. A file named in `UV_ENV_FILE` is no longer read: export
+  its variables. Without a `pyproject.toml`, `uv sync` does not run.
+
+### Fixed
+
+- A fresh install could bring in version 1 or later of the `anthropic` package, which no
+  longer takes `temperature`. Generating with the default model then stopped with a
+  `TypeError`. mcpforge now asks for `anthropic` below 1, and for `openai` below 4.
+  0.3.4 has the same problem: `pip install "anthropic<1"` in its environment helps there.
+- The MCP server's `validate` tool finds the environment of a uv workspace member and one
+  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
+- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
+- A `ruff` that fails without a message is reported instead of counting as a clean file.
+- A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
+- `validate` answers at once for a folder without a server, and for one where `server.py`
+  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
+- `validate` says so when no test passed or failed, and shows the end of their output. A
+  Vitest that fails without a message no longer counts as a success. The MCP server's
+  `validate` returns `errors` and `test_output` when validation ran.
+- Messages with square brackets are printed as they are. They could end `validate` with
+  an error of its own.
+- `validate` answers `not_run` for a `server.py` it cannot read, instead of failing.
+- When the import check, the tests, `tsc` or Vitest run out of time or are cancelled, what
+  is still in their process group is ended as well. It could run on, and hold up the
+  answer. What a step leaves behind after a normal end, or what moved out of the group,
+  runs on. On Windows only the step itself is ended.
 
 ### Security
 
@@ -50,30 +75,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
   is a link, also a hard link. They used to read and write through it, which could reach a
   file outside the project.
-- Lint and `doctor` start `ruff` without your `PYTHON*` variables and user packages, which
-  could load code from the current folder. Ruff no longer writes a cache, and `RUFF_*`
-  variables no longer reach it: `RUFF_OUTPUT_FILE` could make lint overwrite a file.
+- Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
+  variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
+  They could load code from the current folder or make lint overwrite a file. Ruff no
+  longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails lint.
+  After `pip install --user -e`, ruff is no longer found: install mcpforge in an
+  environment of its own.
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
   is started by its full path, and a step whose sandbox can't start is reported as failed.
-
-### Fixed
-
-- The MCP server's `validate` tool finds the environment of a uv workspace member and one
-  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
-- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
-- A `ruff` that fails without a message is reported instead of counting as a clean file.
-- A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
-- The MCP server's `validate` also returns the `errors` when validation ran. When the
-  tests fail before any of them has a result, their output is one of the errors.
-- `validate` answers at once for a folder without a server, and for one where `server.py`
-  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
-- Messages with square brackets are printed as they are. They could end `validate` with
-  an error of its own.
-- `validate` answers `not_run` for a `server.py` it cannot read, instead of failing.
-- When the import check, the tests, `tsc` or Vitest run out of time or are cancelled, what
-  is still in their process group is ended as well. It could run on, and hold up the
-  answer. What a step leaves behind after a normal end, or what moved out of the group,
-  runs on. On Windows only the step itself is ended.
 
 ## [0.4.0] - 2026-12-24
 

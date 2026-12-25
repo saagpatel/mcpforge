@@ -26,7 +26,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links
-from mcpforge.validator import entry_point, uv_sync, validate_server
+from mcpforge.validator import entry_point, sync_project, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -41,6 +41,7 @@ from mcpforge.writer import (
 # this server to the network. Real environment variables, FASTMCP_ENV_FILE too, still count.
 _chosen_env_file = os.environ.get("FASTMCP_ENV_FILE")
 os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
+
 try:
     from fastmcp import FastMCP
     from fastmcp.exceptions import ToolError
@@ -254,7 +255,7 @@ async def update(
     refuse_links(out_dir)
     (out_dir / "server.py").write_text(server_code, encoding="utf-8")
     (out_dir / "test_server.py").write_text(test_code, encoding="utf-8")
-    sync_err = await uv_sync(out_dir)
+    sync_err = await sync_project(out_dir)
     result = (
         ValidationNotRunResult(errors=[sync_err]) if sync_err else await validate_server(out_dir)
     )
@@ -295,6 +296,7 @@ async def validate(server_path: str) -> dict:
         "tests_failed": result.tests_failed,
         "errors": result.errors,
         "environment": result.environment,
+        "test_output": result.failed_output,
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run")

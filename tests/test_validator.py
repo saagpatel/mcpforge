@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mcpforge.models import KNOWN_PACKAGES, PromptDef, ResourceDef, ServerPlan, ToolDef
+from mcpforge.sandbox import RUFF_MISSING
 from mcpforge.validator import (
     _RUN_PYTEST,
     _python,
@@ -144,7 +145,7 @@ class TestCheckLint:
         f.write_text(VALID_SERVER)
         with patch("mcpforge.validator.subprocess.run", side_effect=FileNotFoundError):
             result = check_lint(f)
-        assert result == ["ruff unavailable; install the project dependencies to run lint checks"]
+        assert result == [RUFF_MISSING]
 
     def test_missing_ruff_module_returns_clear_message(self, tmp_path):
         f = tmp_path / "test.py"
@@ -157,7 +158,7 @@ class TestCheckLint:
         )
         with patch("mcpforge.validator.subprocess.run", return_value=completed):
             result = check_lint(f)
-        assert result == ["ruff unavailable; install the project dependencies to run lint checks"]
+        assert result == [RUFF_MISSING]
 
     def test_malformed_json_returns_raw_stdout(self, tmp_path):
         f = tmp_path / "test.py"
