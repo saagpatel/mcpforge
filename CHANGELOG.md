@@ -46,7 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is a link, also a hard link. They used to read and write through it, which could reach a
   file outside the project.
 - Lint and `doctor` start `ruff` without your `PYTHONPATH`, which could load a `ruff.py`
-  from the current folder. Ruff no longer writes a cache.
+  from the current folder. Ruff no longer writes a cache, and `RUFF_*` variables no
+  longer reach it: `RUFF_OUTPUT_FILE` could make lint overwrite a file.
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
   is started by its full path, and a step whose sandbox can't start is reported as failed.
 
@@ -56,7 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set. The import check and the tests ignore the two as well.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
-- The MCP server's `validate` also returns the `errors` when validation ran.
+- The MCP server's `validate` also returns the `errors` when validation ran. When the
+  tests fail before any of them has a result, their output is one of the errors.
 
 ## [0.4.0] - 2026-12-24
 

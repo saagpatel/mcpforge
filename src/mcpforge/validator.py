@@ -131,9 +131,6 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
         return "Dependency installation timed out after 120 seconds"
 
 
-_NOT_STARTED = "Could not start"
-
-
 async def check_import(output_dir: Path) -> tuple[bool, str]:
     """Attempt to import the generated server module using uv run.
 
@@ -151,7 +148,7 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
             stderr=asyncio.subprocess.PIPE,
         )
     except OSError as exc:
-        return False, f"{_NOT_STARTED} {cmd[0]}: {exc}"
+        return False, f"Could not start {cmd[0]}: {exc}"
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
         if proc.returncode == 0:
@@ -183,7 +180,7 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
             stderr=asyncio.subprocess.STDOUT,
         )
     except OSError as exc:
-        return False, 0, 0, f"{_NOT_STARTED} {cmd[0]}: {exc}"
+        return False, 0, 0, f"Could not start {cmd[0]}: {exc}"
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
         output = stdout.decode(errors="replace")
@@ -345,8 +342,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir)
-    if test_output.startswith(_NOT_STARTED):
-        errors.append(test_output)
+    if not tests_passed and tests_run == 0:
+        errors.append(test_output)  # it ended before any test had a result
 
     return ValidationResult(
         syntax_ok=True,

@@ -81,13 +81,15 @@ def ruff_command(*args: str) -> list[str]:
     """Start the ruff installed with mcpforge; use it with ruff_env().
 
     A ruff.py or sitecustomize.py in the current folder stays out: -P and no PYTHONPATH. The
-    folder mcpforge was imported from is passed on its own, for `pip install --target`."""
+    folder mcpforge was imported from is passed on its own, so its ruff module is found
+    without PYTHONPATH. Which ruff program that module then picks is its own choice."""
     own_folder = str(Path(__file__).resolve().parent.parent)
     return [sys.executable, "-P", "-c", _RUN_RUFF, own_folder, *args]
 
 
 def ruff_env() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    """Without ruff's own variables too: RUFF_OUTPUT_FILE would make it overwrite a file."""
+    return {k: v for k, v in os.environ.items() if k != "PYTHONPATH" and not k.startswith("RUFF_")}
 
 
 def is_sandbox_enabled() -> bool:
