@@ -54,6 +54,12 @@ venv/bin/mcpforge version
 echo "== demo (offline, no key)"
 venv/bin/mcpforge demo --output weather-server
 
+# The demo exits 0 even when it prints INVALID; validate does not.
+echo "== the demo server is valid"
+venv/bin/mcpforge validate weather-server
+echo "== and with uv's own default cache, as most people have it"
+(unset UV_CACHE_DIR && venv/bin/mcpforge validate weather-server)
+
 echo "== FastMCP the generated server declares"
 grep -n "fastmcp" weather-server/pyproject.toml
 
