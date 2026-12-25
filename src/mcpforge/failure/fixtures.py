@@ -54,7 +54,7 @@ async def _run_python(upstream: dict[str, Any]) -> dict[str, Any]:
         )
     except asyncio.CancelledError:
         # MCP cancellation has no response. The fixture runner observes the
-        # runtime's recorded envelope so cross-language semantics stay testable.
+        # runtime's recorded envelope so that its semantics stay testable.
         result = descriptor.get("_cancelled_outcome")
         if result is None:
             raise AssertionError(
