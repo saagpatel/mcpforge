@@ -75,7 +75,7 @@ async def test_runtime_version_matches_package_version() -> None:
     assert mcpforge.__version__ == project["version"]
 
     async with Client(mcp) as client:
-        assert client.initialize_result.serverInfo.version == mcpforge.__version__
+        assert client.server_info.version == mcpforge.__version__
 
 
 async def test_readme_tool_inventory_matches_registration():

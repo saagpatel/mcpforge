@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "A small authenticated ticket API for hosted generation smoke tests."
 requires-python = ">=3.12"
 dependencies = [
-    "fastmcp>=3.4.10,<4",
+    "fastmcp>=4.2.11,<5",
 
     "httpx",
 

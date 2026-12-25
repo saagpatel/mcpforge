@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 This release collects six months of work since 0.3.4. For installers, the main
 change is that new servers and every bundled example now ask for
-`fastmcp>=3.4.10,<4`, so they no longer pick up FastMCP 4 unseen.
+`fastmcp>=4.2.11,<5`, so they no longer pick up FastMCP 4 unseen.
 
 ### Added
 

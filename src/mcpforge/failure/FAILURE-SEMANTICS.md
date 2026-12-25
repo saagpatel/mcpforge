@@ -65,6 +65,7 @@ These examples show FastMCP's tool result serialization. Failed outcomes set
     }
   ],
   "isError": true,
+  "resultType": "complete",
   "structuredContent": {
     "failure": {
       "detail": "upstream returned malformed data",
@@ -91,6 +92,7 @@ These examples show FastMCP's tool result serialization. Failed outcomes set
     }
   ],
   "isError": false,
+  "resultType": "complete",
   "structuredContent": {
     "failure": {
       "detail": "upstream timed out",

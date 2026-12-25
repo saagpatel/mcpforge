@@ -2,7 +2,7 @@
 name = "pagination-offset-server"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["fastmcp>=3.4.10,<4"]
+dependencies = ["fastmcp>=4.2.11,<5"]
 
 [project.scripts]
 pagination-offset-server = "pagination_offset.server:main"

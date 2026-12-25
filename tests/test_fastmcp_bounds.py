@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REQUIRED = "fastmcp>=3.4.10,<4"
+REQUIRED = "fastmcp>=4.2.11,<5"
 # A fastmcp requirement as written in pyproject.toml, fastmcp.json and templates.
 REQUIREMENT = re.compile(r"""["']fastmcp\s*[<>=~!][^"']*["']""")
 SKIP_PARTS = {"node_modules", ".venv", "dist", "__pycache__", ".git"}
