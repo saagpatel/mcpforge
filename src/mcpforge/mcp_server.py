@@ -11,7 +11,7 @@ from mcpforge.doctor import run_doctor
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
-from mcpforge.models import ValidationNotRunResult
+from mcpforge.models import NO_FAILED_TEST, ValidationNotRunResult
 from mcpforge.openapi import load_spec, parse_openapi
 from mcpforge.planner import extract_plan
 from mcpforge.profiles import (
@@ -26,7 +26,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links
-from mcpforge.validator import entry_point, sync_project, uv_sync, validate_server
+from mcpforge.validator import NO_PYTEST, entry_point, sync_project, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -46,11 +46,11 @@ try:
     from fastmcp import FastMCP
     from fastmcp.exceptions import ToolError
 finally:
-    # Programs started from here, such as a generated server's tests, keep reading their own.
+    # Programs started from here, such as a generated server's tests, keep reading their own. If
+    # the variable was set but empty, os.devnull stays: Windows can't hand on an empty variable,
+    # and without one they would read the project's .env after all.
     if _chosen_env_file is None:
         del os.environ["FASTMCP_ENV_FILE"]
-    else:
-        os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file
 
 mcp = FastMCP(
     "mcpforge",
@@ -227,6 +227,8 @@ async def generate(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     if isinstance(result, TypeScriptWriteOnlyResult):
         response.update(
             generation_completed=True,
@@ -268,6 +270,8 @@ async def update(
     }
     if isinstance(result, ValidationNotRunResult):
         response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
     return response
 
 
@@ -294,12 +298,15 @@ async def validate(server_path: str) -> dict:
         "lint_errors": result.lint_errors,
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
-        "errors": result.errors,
         "environment": result.environment,
-        "test_output": result.failed_output,
     }
+    # Raw output of programs stays out of here: the caller is usually a model.
     if isinstance(result, ValidationNotRunResult):
-        response.update(validation_mode="not_run", tests_status="not_run")
+        response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+    elif NO_PYTEST in result.errors:
+        response["errors"] = [NO_PYTEST]
+    elif NO_FAILED_TEST in result.errors:
+        response["errors"] = [NO_FAILED_TEST]
     return response
 
 
@@ -344,13 +351,18 @@ async def doctor(workspace_path: str = "") -> dict:
 
 @mcp.tool
 async def list_generated_servers(workspace_path: str = "", recursive: bool = True) -> dict:
-    """List generated mcpforge servers in a workspace."""
+    """List generated mcpforge servers in a workspace.
+
+    `skipped` names folders that could not be read, with the reason.
+    """
     workspace = _resolve_workspace_path(workspace_path, must_exist=True)
     if not workspace.is_dir():
         raise ToolError(f"Discovery workspace must be a directory: {workspace}")
-    servers = find_servers(workspace, recursive=recursive)
+    skipped: list[str] = []
+    servers = find_servers(workspace, recursive=recursive, skipped=skipped)
     return {
         "root": str(workspace),
+        "skipped": skipped,
         "servers": [
             {
                 "path": str(server.path),

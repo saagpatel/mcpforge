@@ -635,7 +635,7 @@ class TestMcpServerTools:
         with patch("mcpforge.mcp_server.find_servers", return_value=servers) as find_servers:
             result = await list_generated_servers(str(workspace), recursive=False)
 
-        find_servers.assert_called_once_with(workspace.resolve(), recursive=False)
+        find_servers.assert_called_once_with(workspace.resolve(), recursive=False, skipped=[])
         assert result["root"] == str(workspace.resolve())
         assert result["servers"] == [
             {
@@ -657,7 +657,7 @@ class TestMcpServerTools:
         with patch("mcpforge.mcp_server.find_servers", return_value=[]) as find_servers:
             result = await list_generated_servers()
 
-        find_servers.assert_called_once_with(tmp_path.resolve(), recursive=True)
+        find_servers.assert_called_once_with(tmp_path.resolve(), recursive=True, skipped=[])
         assert result["root"] == str(tmp_path.resolve())
         assert result["servers"] == []
 

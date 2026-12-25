@@ -19,12 +19,19 @@ from pathlib import Path
 
 from mcpforge.models import (
     KNOWN_PACKAGES,
-    NO_TEST_RESULT,
+    NO_FAILED_TEST,
     ServerPlan,
     ValidationNotRunResult,
     ValidationResult,
 )
-from mcpforge.sandbox import RUFF_MISSING, ruff_command, ruff_env, run_command, sandboxed_command
+from mcpforge.sandbox import (
+    RUFF_MISSING,
+    ruff_command,
+    ruff_env,
+    ruff_is_missing,
+    run_command,
+    sandboxed_command,
+)
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -70,14 +77,19 @@ def check_lint(file_path: Path) -> list[str]:
         return [RUFF_MISSING]
     if result.returncode == 0:
         return []
-    if "No module named ruff" in result.stderr:
+    if ruff_is_missing(result.stderr):
         return [RUFF_MISSING]
+    raw = result.stdout
     try:
         violations = json.loads(result.stdout)
-        return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
+        found = [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
+        if found:
+            return found
+        raw = ""  # ruff failed without a finding: its answer says nothing
     except (ValueError, KeyError, TypeError):
-        raw = (result.stdout or result.stderr).strip()
-        return [raw or f"ruff exited with status {result.returncode}"]
+        pass
+    message = raw.strip() or result.stderr.strip()
+    return [message or f"ruff exited with status {result.returncode}"]
 
 
 def check_packages(plan: ServerPlan) -> str | None:
@@ -271,6 +283,9 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
     return (True, "") if status == 0 else (False, stderr.strip())
 
 
+NO_PYTEST = "pytest is not installed in the project's environment, so its tests did not run"
+
+
 async def sync_project(output_dir: Path) -> str | None:
     """uv_sync for a project; without a pyproject.toml there is nothing to install."""
     return await uv_sync(output_dir) if _projects(output_dir.resolve()) else None
@@ -323,7 +338,8 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
         output = f"pytest exited with status {status}"
     if status and output.strip().endswith("No module named pytest"):
         output = (
-            f"pytest is not installed in {environment} itself. Add it to the project's "
+            f"{NO_PYTEST}. pytest is not installed in {environment} itself. "
+            "Add it to the project's "
             "development dependencies and run `uv sync` in its folder, or install pytest "
             "into that environment."
         )
@@ -488,8 +504,10 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir, environment)
-    if not tests_passed and tests_run == 0:
-        errors.append(NO_TEST_RESULT)
+    if not tests_run and NO_PYTEST in test_output:
+        errors.append(NO_PYTEST)
+    elif not tests_passed and tests_failed == 0:
+        errors.append(NO_FAILED_TEST)
 
     return ValidationResult(
         syntax_ok=True,

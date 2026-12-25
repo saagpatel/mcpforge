@@ -263,7 +263,10 @@ class ValidationResult(BaseModel):
 
 
 # In `errors` in place of the output itself, for the reason above.
-NO_TEST_RESULT = "No test passed or failed. See test_output."
+NO_FAILED_TEST = (
+    "The test run failed, but not because of a failed test. "
+    "Run `mcpforge validate` on the project to see the output."
+)
 
 
 class ValidationNotRunResult(ValidationResult):

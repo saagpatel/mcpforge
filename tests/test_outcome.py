@@ -11,9 +11,9 @@ import pytest
 from click.testing import CliRunner
 from rich.console import Console
 
-from mcpforge.cli import _display_results, cli
+from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
-from mcpforge.models import NO_TEST_RESULT, ServerPlan, ValidationResult
+from mcpforge.models import NO_FAILED_TEST, ValidationResult
 from mcpforge.validator import uv_sync
 from mcpforge.validator_ts import run_tests_ts
 from tests.fake_process import FakeProcess, started
@@ -37,11 +37,11 @@ def stopped(tmp_path: Path, monkeypatch) -> Path:
     return tmp_path
 
 
-async def test_the_caller_sees_the_output(stopped: Path) -> None:
+async def test_the_user_sees_the_output_and_the_mcp_caller_does_not(stopped: Path) -> None:
     assert await uv_sync(stopped) is None
     result = await validate(str(stopped))
-    assert result["errors"][-1] == NO_TEST_RESULT and result["lint_errors"]
-    assert result["test_output"] == OUTPUT
+    assert result["errors"] == [NO_FAILED_TEST] and result["lint_errors"]
+    assert "test_output" not in result and "hunter2" not in str(result)  # the caller is a model
 
     for option in (["--json"], []):
         console = Console(width=500, record=True)
@@ -68,32 +68,44 @@ def test_self_heal_does_not_send_the_output(stopped: Path) -> None:
         CliRunner().invoke(cli, ["update", str(stopped), "change it", "--yes"])
 
     request = str(client.generate.call_args)
-    assert "F401" in request and NO_TEST_RESULT in request
+    assert "F401" in request and NO_FAILED_TEST in request
     assert "hunter2" not in request
     assert OUTPUT in console.export_text()
 
 
-async def test_the_terminal_gets_no_control_characters(stopped: Path, monkeypatch) -> None:
-    raw = "a\tb\r\n\x1b]0;title\x07\x9b2J\rend"
-    monkeypatch.setattr("mcpforge.validator.run_tests", AsyncMock(return_value=(False, 0, 0, raw)))
-    monkeypatch.setattr("mcpforge.validator.check_security", lambda code: ["WARNING: \x1b[2J"])
-    assert await uv_sync(stopped) is None
-    result = await validate(str(stopped))
-    assert result["test_output"] == raw
-
-    console = Console(width=500, record=True)
-    with patch("mcpforge.cli.console", console):
-        await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(stopped)])
-        plan = ServerPlan(name="x", description="", tools=[])
-        _display_results(plan, _result(result), stopped, False)
-    shown = console.export_text()
-    for text in (r"\x1b]0;title\x07\x9b2J\rend", r"WARNING: \x1b[2J"):
-        assert shown.count(text) == 2
-    assert not set(shown) & {"\x1b", "\x07", "\x9b", "\r"}
-
-
-def _result(answer: dict) -> ValidationResult:
-    return ValidationResult(errors=answer["errors"], test_output=answer["test_output"])
+@pytest.mark.parametrize(
+    ("module", "function", "status", "output"),
+    [
+        ("validator", "run_tests", 1, "=== 2 passed, 1 error in 0.1s ==="),
+        ("validator", "run_tests", 5, "=== no tests ran in 0.1s ==="),
+        ("validator", "run_tests", 5, "=== 2 skipped in 0.1s ==="),
+        ("validator_ts", "run_tests_ts", 1, "      Tests  2 skipped (2)\n Unhandled error"),
+        ("validator_ts", "run_tests_ts", 1, "      Tests  1 passed | 1 todo (2)\n Unhandled error"),
+        ("validator_ts", "run_tests_ts", 1, "      Tests  1 failed | 1 passed (2)"),
+    ],
+)
+async def test_a_run_that_fails_without_a_failed_test(
+    tmp_path: Path, monkeypatch, module: str, function: str, status: int, output: str
+) -> None:
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    (tmp_path / "pyproject.toml").write_text("")
+    typescript = module == "validator_ts"
+    server = tmp_path / ("src/server.ts" if typescript else "server.py")
+    server.parent.mkdir(exist_ok=True)
+    server.write_text("mcp = 1\n")
+    step = "check_types" if typescript else "check_import"
+    monkeypatch.setattr(f"mcpforge.{module}.{step}", AsyncMock(return_value=(True, [])))
+    monkeypatch.setattr("mcpforge.validator_ts.npm_install", AsyncMock(return_value=None))
+    monkeypatch.setattr("mcpforge.cli.sync_project", AsyncMock(return_value=None))
+    monkeypatch.setattr("mcpforge.validator.project_environment", lambda folder: tmp_path)
+    runs = [FakeProcess(output.encode(), returncode=status) for _ in range(2)]
+    with patch("mcpforge.sandbox.Popen", side_effect=started(*runs)):
+        result = await validate(str(tmp_path))
+        run = await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(tmp_path)])
+    without = "failed" not in output
+    assert result["valid"] is False and "test_output" not in result
+    assert (result.get("errors") == [NO_FAILED_TEST]) is without
+    assert run.exit_code == 1 and (output.split("\n")[-1].strip() in run.output) is without
 
 
 async def test_a_silent_vitest_is_no_success(tmp_path: Path, monkeypatch) -> None:
@@ -115,8 +127,8 @@ async def test_vitest_that_stops_early_is_reported(tmp_path: Path, monkeypatch) 
         ),
     ):
         result = await validate(str(tmp_path))
-    assert (result["valid"], result["errors"]) == (False, [NO_TEST_RESULT])
-    assert result["test_output"] == OUTPUT
+    assert (result["valid"], result["errors"]) == (False, [NO_FAILED_TEST])
+    assert "test_output" not in result
 
 
 def test_only_the_end_of_a_long_output_is_shown() -> None:

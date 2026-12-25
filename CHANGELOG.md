@@ -7,6 +7,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Python validation chooses one environment and runs the import check and the tests with
+  its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
+  reported; a `pytest` from elsewhere could run before. The result names the
+  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps:
+  install the package instead. A file named in `UV_ENV_FILE` is no longer read: export
+  its variables. Without a `pyproject.toml`, `uv sync` does not run.
+
+### Security
+
+- Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
+  is started by its full path, and a step whose sandbox can't start is reported as failed.
+
+### Fixed
+
+- The MCP server's `validate` tool finds the environment of a uv workspace member and one
+  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
+- `validate` answers at once for a folder without a server, and for one where `server.py`
+  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
+- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
+  set. The import check and the tests ignore the two as well.
+- `validate` says so when a test run fails without a failed test, and shows the end of the
+  output. A Vitest that fails without a message no longer counts as a success. With `--json`
+  the output is in `test_output`. The MCP server's `validate` says it with the one fixed
+  sentence and returns no output.
+- `validate` answers `not_run` for a `server.py` it cannot read, instead of failing.
+- When the import check, the tests, `tsc` or Vitest run out of time or are cancelled, what
+  is still in their process group is ended as well. It could run on, and hold up the
+  answer. What a step leaves behind after a normal end, or what moved out of the group,
+  runs on. On Windows only the step itself is ended.
+- The command line prints names, paths and messages as they are. Square brackets in them
+  could end it with an error of its own, and control characters reached the terminal.
+  Not covered: Unicode line separators and bidirectional marks are printed unchanged, and
+  Rich's own `Text` objects lose a few control characters (bell, backspace) before the
+  filter sees them. Python's own report of an unexpected error is not covered either.
+
+## [0.4.1] - 2026-12-25
+
+The first published release after 0.3.4. It contains the `.env` fix and what is listed
+under 0.4.0, without two unfinished parts (see Removed).
+
+### Security
+
+- A `.env` file in the current folder could make `mcpforge-server` and
+  `fastmcp-builder` listen on the network. FastMCP reads its options from that file, so
+  `FASTMCP_TRANSPORT` and `FASTMCP_HOST` in it replaced the local stdio connection.
+  Whoever could reach the port could then call the tools, which write files and run code,
+  without signing in. The file can come with any project you start the server in.
+  The server no longer reads options from it.
+  - Affected: 0.3.4 and the 0.4.0 tag, both confirmed. Earlier versions start the server
+    the same way. The `mcpforge` command itself doesn't start a server, so the file can't
+    open it to the network.
+  - Until you update: set `FASTMCP_ENV_FILE=/dev/null` in the server's environment (in
+    your MCP client's settings), or start it only in folders whose `.env` you know.
+  - If you set FastMCP options in a `.env` on purpose: use real environment variables, or
+    name the file in `FASTMCP_ENV_FILE`.
+  - Python servers that mcpforge generated still read a `.env` in the folder they are started
+    in, as every FastMCP server does. They name their transport in the code, but a server that
+    uses HTTP takes its host and port from there.
+  - FastMCP's own `fastmcp run` reads the file before mcpforge's code starts, so this fix
+    doesn't cover it. Start the server with one of the two commands above.
+- `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
+  is a link, also a hard link. They used to read and write through it, which could reach a
+  file outside the project. This finds links that are there when mcpforge looks. It does not
+  protect against another program that changes the project folder at the same time, or against
+  the project's own code while its dependencies are installed: `uv sync` is not sandboxed and
+  can already reach every file you can. Review a project that isn't yours first.
+  `generate --force` and `demo --force` still write through links, as in 0.3.4.
+- Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
+  variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
+  They could load code from the current folder or make lint overwrite a file. Ruff no
+  longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails both.
+  After `pip install --user -e`, and on Windows after any `pip install --user`, ruff is no
+  longer found: install mcpforge in an environment of its own.
+
 ### Removed
 
 - The failure and pagination contracts from 0.4.0: `mcpforge contracts` with
@@ -18,7 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never published to PyPI. Servers you already generated keep working, because they
   carry their own copy of the runtime. A saved plan with one of the two fields is
   refused: remove both fields, or stay on the v0.4.0 tag, which doesn't have the
-  `.env` fix below. The contracts are planned for 0.5.0.
+  `.env` fix. The contracts are planned for 0.5.0.
 - The SafeForge receipt from 0.4.0: `mcpforge.forge_receipt`, `mcpforge.safeforge_fixture`,
   their assets, document and JSON schema, and eight fields of a planned tool:
   `permissions`, `auth_scopes`, `data_zones`, `egress_destinations`, `read_only_hint`,
@@ -30,64 +106,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wrote the code. In v0.4.0, `read_only_hint` and `idempotent_hint` also set the default
   retry permission in the failure contracts, which are gone too.
 
-### Changed
-
-- `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
-  instead of `Remote MCP Ready`.
-- `--openapi-limit` must be at least 1.
-- Python validation chooses one environment and runs the import check and the tests with
-  its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
-  reported; a `pytest` from elsewhere could run before. The result names the
-  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps:
-  install the package instead. A file named in `UV_ENV_FILE` is no longer read: export
-  its variables. Without a `pyproject.toml`, `uv sync` does not run.
-
 ### Fixed
 
 - A fresh install could bring in version 1 or later of the `anthropic` package, which no
   longer takes `temperature`. Generating with the default model then stopped with a
   `TypeError`. mcpforge now asks for `anthropic` below 1, and for `openai` below 4.
   0.3.4 has the same problem: `pip install "anthropic<1"` in its environment helps there.
-- The MCP server's `validate` tool finds the environment of a uv workspace member and one
-  set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
-- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
+- Validation runs the `pytest` command that is installed in the project's environment. If the
+  project had none, another `pytest` on your `PATH` could run instead and report success.
+- `list` and the MCP tool `list_generated_servers` skip a folder whose `config.json` or server
+  file they can't read. `list` says so in a warning, the tool under `skipped`. In 0.4.0 one
+  bad `config.json` stopped the whole list.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
-- `validate` answers at once for a folder without a server, and for one where `server.py`
-  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
-- `validate` says so when no test passed or failed, and shows the end of their output. A
-  Vitest that fails without a message no longer counts as a success. The MCP server's
-  `validate` returns `errors` and `test_output` when validation ran.
-- Messages with square brackets are printed as they are. They could end `validate` with
-  an error of its own.
-- `validate` answers `not_run` for a `server.py` it cannot read, instead of failing.
-- When the import check, the tests, `tsc` or Vitest run out of time or are cancelled, what
-  is still in their process group is ended as well. It could run on, and hold up the
-  answer. What a step leaves behind after a normal end, or what moved out of the group,
-  runs on. On Windows only the step itself is ended.
-
-### Security
-
-- `mcpforge-server` and `fastmcp-builder` no longer take FastMCP options from a `.env`
-  file in the current folder. Such a file could make the server listen on the network
-  instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
-  `FASTMCP_ENV_FILE`.
-- `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
-  is a link, also a hard link. They used to read and write through it, which could reach a
-  file outside the project.
-- Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
-  variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
-  They could load code from the current folder or make lint overwrite a file. Ruff no
-  longer writes a cache. A Python that needs `LD_LIBRARY_PATH` to start fails lint.
-  After `pip install --user -e`, ruff is no longer found: install mcpforge in an
-  environment of its own.
-- Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
-  is started by its full path, and a step whose sandbox can't start is reported as failed.
 
 ## [0.4.0] - 2026-12-24
 
+Tagged, but never published to PyPI: the `.env` problem described under 0.4.1 was found
+before the upload. Use 0.4.1.
+
 This release collects six months of work since 0.3.4. For installers, the main
-change is that new servers and every bundled example now ask for
+change is that new Python servers and every bundled Python example now ask for
 `fastmcp>=3.4.10,<4`, so they no longer pick up FastMCP 4 unseen.
 
 ### Added
@@ -96,7 +135,7 @@ change is that new servers and every bundled example now ask for
   with documentation, a CLI group and credential-free fixture checks.
 - `mcpforge contracts pagination-example` writes an installable example server
   for cursor, offset or page-token pagination. Three of them are committed under
-  [examples/pagination](examples/pagination/).
+  [examples/pagination](https://github.com/saagpatel/mcpforge/tree/v0.4.0/examples/pagination).
 - Failure contracts for generated Python servers: defined behaviour for timeouts,
   cancellation and cleanup, in `failure_contracts.json` and `failure_runtime.py`.
   They are written when a tool declares a failure contract or pagination. An OpenAPI
@@ -118,8 +157,11 @@ change is that new servers and every bundled example now ask for
 
 ### Changed
 
-- FastMCP is now `>=3.4.10,<4` in the package, both generated-project templates,
-  `fastmcp.json`, and every example.
+- `mcpforge inspect` labels a complete remote configuration `Remote MCP Config Complete`
+  instead of `Remote MCP Ready`.
+- `--openapi-limit` must be at least 1.
+- FastMCP is now `>=3.4.10,<4` in the package, the Python project
+  templates, `fastmcp.json`, and every Python example.
 - Generated servers listen at other paths. `fastmcp.json` names `/mcp` instead of
   `/mcp/`, and servers with the SSE transport use `/sse` instead of `/mcp`, in
   `config.json` too. Update client settings when you regenerate a server.
@@ -164,7 +206,7 @@ change is that new servers and every bundled example now ask for
   `pytest` on `PATH`, because every generated project installs its own.
 - TypeScript `--no-execute` and MCP `no_execute` write files without installing,
   type checking or running tests, and say so.
-- A generator's own cleanup is no longer interrupted by a timeout or
+- In the failure contracts, which 0.4.1 removes: a generator's own cleanup is no longer interrupted by a timeout or
   cancellation.
 - The interactive OpenAPI flow creates its client before refinement.
 - The reproducibility checker reports build failures with exit code 2.
@@ -317,7 +359,8 @@ change is that new servers and every bundled example now ask for
 - Initial project scaffold
 - Basic FastMCP server generation prototype
 
-[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.1
 [0.4.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.0
 [0.3.4]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.4
 [0.3.3]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.3

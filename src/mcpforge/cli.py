@@ -3,12 +3,10 @@
 import asyncio
 import importlib.resources
 import json
-import re
 from pathlib import Path
 from typing import Any
 
 import click
-from rich.console import Console
 from rich.live import Live
 from rich.markup import escape
 from rich.panel import Panel
@@ -24,7 +22,13 @@ from mcpforge.doctor import run_doctor
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
-from mcpforge.models import ServerPlan, ToolDef, ValidationNotRunResult, ValidationResult
+from mcpforge.models import (
+    NO_FAILED_TEST,
+    ServerPlan,
+    ToolDef,
+    ValidationNotRunResult,
+    ValidationResult,
+)
 from mcpforge.openapi import load_spec, parse_openapi
 from mcpforge.openrouter_client import OPENROUTER_DISCLAIMER
 from mcpforge.planner import extract_plan, refine_plan
@@ -40,6 +44,7 @@ from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.replay_client import ReplayClient
 from mcpforge.self_heal import attempt_fix
 from mcpforge.template_hints import TEMPLATE_HINTS
+from mcpforge.terminal import Commands, Terminal, log_to_terminal
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links, strip_code_fences
@@ -59,7 +64,7 @@ from mcpforge.writer import (
     write_server_ts,
 )
 
-console = Console()
+console = Terminal()
 
 
 def _create_cli_client(provider: str, model: str):
@@ -79,12 +84,6 @@ def _create_cli_client(provider: str, model: str):
 def _print_json(data: Any) -> None:
     """Print stable JSON for machine-readable CLI output."""
     click.echo(json.dumps(data, indent=2, sort_keys=True))
-
-
-def _visible(text: str) -> str:
-    """For the terminal: control characters as text, so that printed output cannot use them."""
-    text = text.replace("\r\n", "\n")
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", lambda found: ascii(found[0])[1:-1], text)
 
 
 def _validation_result_dict(result: ValidationResult) -> dict[str, Any]:
@@ -120,7 +119,7 @@ def _load_init_template(name: str) -> str:
 
 def _display_plan(plan: ServerPlan) -> None:
     """Display a ServerPlan as a Rich table."""
-    table = Table(title=f"[bold]{plan.name}[/bold] ({plan.slug})", show_header=True)
+    table = Table(title=f"[bold]{escape(plan.name)}[/bold] ({escape(plan.slug)})", show_header=True)
     table.add_column("Tool", style="cyan")
     table.add_column("Params")
     table.add_column("Returns", style="green")
@@ -128,7 +127,7 @@ def _display_plan(plan: ServerPlan) -> None:
         params = ", ".join(
             f"{p.name}: {p.type}" + ("?" if not p.required else "") for p in tool.params
         )
-        table.add_row(tool.name, params or "—", tool.return_type)
+        table.add_row(escape(tool.name), escape(params) or "—", escape(tool.return_type))
     console.print(table)
 
 
@@ -182,9 +181,9 @@ def _display_results(
         lines.append("")
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
-            lines.append(f"  {escape(_visible(err))}")
-    if result.tests_run == 0 and result.failed_output:
-        lines.extend(["", "Test output:", escape(_visible(result.failed_output))])
+            lines.append(f"  {escape(err)}")
+    if NO_FAILED_TEST in result.errors:
+        lines.extend(["", "Test output:", escape(result.failed_output)])
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -337,7 +336,7 @@ async def _run_generate(
             main_code = files.get("server.py", "")
             conformance_warnings = check_plan_conformance(main_code, plan)
             for warning in conformance_warnings:
-                console.print(f"[yellow]Warning:[/yellow] {warning}")
+                console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
             with Progress(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
@@ -420,7 +419,7 @@ async def _run_generate(
         # Plan-to-code conformance check
         conformance_warnings = check_plan_conformance(server_code, plan)
         for warning in conformance_warnings:
-            console.print(f"[yellow]Warning:[/yellow] {warning}")
+            console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
         # Stage 4: Sync + Validate
         with Progress(
@@ -479,7 +478,7 @@ async def _run_update(
     output_dir = Path(path)
     client = _create_cli_client(provider, model)
 
-    console.print(Panel(request, title="Update request"))
+    console.print(Panel(escape(request), title="Update request"))
 
     if not yes:
         click.confirm("Apply update?", abort=True)
@@ -611,19 +610,20 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if result.errors:
         for err in result.errors:
-            console.print(f"  [yellow]{escape(_visible(err))}[/yellow]")
-    if result.tests_run == 0 and result.failed_output:
+            console.print(f"  [yellow]{escape(err)}[/yellow]")
+    if NO_FAILED_TEST in result.errors:
         console.print("Test output:")
-        console.print(_visible(result.failed_output), markup=False, highlight=False)
+        console.print(result.failed_output, markup=False, highlight=False)
 
     if not _validation_passed(result):
         raise SystemExit(1)
 
 
-@click.group()
+@click.group(cls=Commands)
 @click.version_option(version=__version__, prog_name="mcpforge")
 def cli() -> None:
     """mcpforge — Generate FastMCP 3.x MCP servers from plain-English descriptions."""
+    log_to_terminal()
 
 
 @cli.command()
@@ -986,7 +986,7 @@ def list_servers(path: str, recursive: bool, json_output: bool) -> None:
     if not servers:
         console.print("[dim]No mcpforge servers found.[/dim]")
         return
-    table = Table(title=f"mcpforge servers in {root}")
+    table = Table(title=f"mcpforge servers in {escape(str(root))}")
     table.add_column("Name", style="cyan")
     table.add_column("Language")
     table.add_column("Tools", justify="right")
@@ -994,11 +994,11 @@ def list_servers(path: str, recursive: bool, json_output: bool) -> None:
     table.add_column("Path", style="dim")
     for server in servers:
         table.add_row(
-            server.name,
+            escape(server.name),
             server.language,
             str(server.tool_count),
             "✓" if server.has_tests else "—",
-            str(server.path),
+            escape(str(server.path)),
         )
     console.print(table)
 
@@ -1016,32 +1016,33 @@ def inspect_cmd(path: str, json_output: bool) -> None:
         _print_json(info)
         return
 
-    table = Table(title=f"mcpforge inspect: {info['name']}")
+    table = Table(title=f"mcpforge inspect: {escape(info['name'])}")
     table.add_column("Field", style="cyan")
     table.add_column("Value")
-    table.add_row("Path", info["path"])
+    table.add_row("Path", escape(info["path"]))
     table.add_row("Language", info["language"])
     table.add_row(
         "Tools",
-        Text(f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"),
+        escape(f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"),
     )
     if info["tools"].get("unsure"):
-        table.add_row("Tool names to check", Text(", ".join(info["tools"]["unsure"])))
+        table.add_row("Tool names to check", escape(", ".join(info["tools"]["unsure"])))
     if "parse_error" in info["tools"]:
-        table.add_row("Parse error", Text(info["tools"]["parse_error"]))
+        table.add_row("Parse error", escape(info["tools"]["parse_error"]))
     table.add_row(
         "Resources",
-        f"{info['resources']['count']} ({', '.join(info['resources']['names']) or 'none'})",
+        f"{info['resources']['count']} ({escape(', '.join(info['resources']['names'])) or 'none'})",
     )
     table.add_row(
-        "Prompts", f"{info['prompts']['count']} ({', '.join(info['prompts']['names']) or 'none'})"
+        "Prompts",
+        f"{info['prompts']['count']} ({escape(', '.join(info['prompts']['names'])) or 'none'})",
     )
     table.add_row("Tests", "present" if info["tests"]["present"] else "missing")
-    table.add_row("Env Vars", ", ".join(info["env_vars"]) or "none")
+    table.add_row("Env Vars", escape(", ".join(info["env_vars"])) or "none")
     table.add_row("Remote MCP Config Complete", "yes" if info["remote_mcp"]["ready"] else "no")
     table.add_row("Validation Ready", "yes" if info["validation_ready"] else "no")
     if info["missing_files"]:
-        table.add_row("Missing", ", ".join(info["missing_files"]))
+        table.add_row("Missing", escape(", ".join(info["missing_files"])))
     console.print(table)
 
 

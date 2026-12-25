@@ -11,10 +11,12 @@ from typing import Any
 def read_optional_json_object(path: Path, *, validate_mcp_servers: bool = False) -> dict[str, Any]:
     """Read a project config, allowing a missing file but reporting unusable content."""
     try:
+        if path.exists() and not path.is_file():  # reading a pipe would wait forever
+            raise ValueError("not a regular file")
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RecursionError) as exc:
         raise ValueError(f"Cannot read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"Invalid {path}: expected a JSON object")
@@ -34,7 +36,9 @@ def strip_code_fences(text: str) -> str:
 def refuse_links(project: Path) -> None:
     """Stop if a file that `update` or self-heal is about to use is a link.
 
-    A link, also a hard link, can lead to a file outside the project.
+    A link, also a hard link, can lead to a file outside the project. This finds links that are
+    there; it does not protect against a program that changes the folder at the same time, nor
+    against the project's own code during `uv sync`, which already has all the user's rights.
     """
     for name in ("server.py", "test_server.py", "server.py.bak", "test_server.py.bak"):
         path = project / name
