@@ -1,6 +1,7 @@
 """Pydantic data models for mcpforge."""
 
 import re
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
@@ -121,7 +122,7 @@ class ToolDef(BaseModel):
         Other values were never valid there, for example a field that a model made
         up. They are ignored like any unknown field.
         """
-        if not isinstance(data, dict):
+        if not isinstance(data, Mapping):
             return data
         for name, shape in (
             ("failure_contract", _FailureContractV040),

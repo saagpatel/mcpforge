@@ -1,6 +1,7 @@
 """Tests for mcpforge Pydantic data models."""
 
 import json
+from collections import UserDict
 from pathlib import Path
 
 import pytest
@@ -363,6 +364,20 @@ class TestPlansFromEarlierVersions:
         assert f"sets {field!r}" in message
         for hint in ("not in 0.4.1", "planned for 0.5.0", "Remove the fields", "v0.4.0 tag"):
             assert hint in message
+
+    @pytest.mark.parametrize("field", ["pagination", "failure_contract"])
+    def test_v040_contracts_are_refused_in_any_mapping(self, field):
+        """Pydantic also takes mappings that are not a dict."""
+        saved = _saved_plan("v0.4.0")
+        contract = next(tool[field] for tool in saved["tools"] if tool.get(field))
+        for tool in saved["tools"]:
+            tool.pop("pagination", None)
+            tool.pop("failure_contract", None)
+        plan = json.loads(json.dumps(saved), object_hook=UserDict)
+        assert ServerPlan.model_validate(plan).model_dump() == saved
+        plan["tools"][0][field] = UserDict(contract)
+        with pytest.raises(ValidationError, match=f"sets {field!r}"):
+            ServerPlan.model_validate(plan)
 
     def test_v040_plan_loads_after_removing_the_fields(self):
         saved = _saved_plan("v0.4.0")
