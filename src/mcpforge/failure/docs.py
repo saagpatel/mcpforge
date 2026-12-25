@@ -67,23 +67,33 @@ def marked_example(name: str, rendered_json: str) -> str:
     )
 
 
+def _marked_span(document: str, name: str) -> tuple[int, int]:
+    """Locate one marked block, markers included."""
+    start = f"<!-- failure-example:{name}:start -->"
+    end = f"<!-- failure-example:{name}:end -->"
+    start_at = document.find(start)
+    end_at = document.find(end, start_at + len(start)) if start_at >= 0 else -1
+    if start_at < 0 or end_at < 0:
+        raise ValueError(f"documentation is missing marked example {name}")
+    return start_at, end_at + len(end)
+
+
 def replace_marked_examples(document: str) -> str:
     """Replace existing marked blocks with fresh runtime output."""
     updated = document
     for name, rendered in render_examples().items():
         block = marked_example(name, rendered)
-        start = f"<!-- failure-example:{name}:start -->"
-        end = f"<!-- failure-example:{name}:end -->"
-        start_at = updated.find(start)
-        end_at = updated.find(end, start_at + len(start)) if start_at >= 0 else -1
-        if start_at < 0 or end_at < 0:
-            raise ValueError(f"documentation is missing marked example {name}")
-        updated = updated[:start_at] + block + updated[end_at + len(end) :]
+        start_at, end_at = _marked_span(updated, name)
+        updated = updated[:start_at] + block + updated[end_at:]
     return updated
 
 
 def failure_readme_section() -> str:
-    """Return the generated README section, including real marked examples."""
+    """Return the generated README section with the packaged, verified examples.
+
+    Reading them instead of running the fixtures keeps generation usable from a
+    running event loop. Tests compare the packaged examples with the runtime.
+    """
     chunks = [
         "## Failure semantics",
         "",
@@ -94,7 +104,10 @@ def failure_readme_section() -> str:
         "tool results.",
         "",
     ]
-    chunks.extend(marked_example(name, rendered) for name, rendered in render_examples().items())
+    document = failure_docs_template()
+    for name in sorted(EXAMPLE_NAMES, key=lambda name: name.endswith("_tool_result")):
+        start_at, end_at = _marked_span(document, name)
+        chunks.append(document[start_at:end_at])
     return "\n".join(chunks) + "\n"
 
 
