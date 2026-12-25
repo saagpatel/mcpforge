@@ -6,6 +6,7 @@ import logging
 from mcpforge.api_client import AnthropicClient
 from mcpforge.models import ServerPlan
 from mcpforge.prompts import load_prompt
+from mcpforge.update_check import with_update_check_off
 from mcpforge.utils import strip_code_fences
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ async def generate_server(
         max_tokens=16384,
         temperature=0.2,
     )
-    return strip_code_fences(raw)
+    return with_update_check_off(strip_code_fences(raw))
 
 
 async def generate_server_multi(
@@ -56,9 +57,11 @@ async def generate_server_multi(
         result = _json.loads(cleaned)
         if not isinstance(result, dict) or "server.py" not in result:
             raise ValueError("Missing server.py key")
-        return {k: str(v) for k, v in result.items()}
+        files = {k: str(v) for k, v in result.items()}
+        files = {k: with_update_check_off(v) if k.endswith(".py") else v for k, v in files.items()}
+        return files
     except (ValueError, _json.JSONDecodeError):
         logger.warning(
             "generate_server_multi: LLM returned malformed JSON, using single-file fallback"
         )
-        return {"server.py": cleaned}
+        return {"server.py": with_update_check_off(cleaned)}

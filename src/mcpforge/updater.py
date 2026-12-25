@@ -5,6 +5,7 @@ from pathlib import Path
 
 from mcpforge.api_client import AnthropicClient
 from mcpforge.prompts import load_prompt
+from mcpforge.update_check import with_update_check_off
 from mcpforge.utils import strip_code_fences
 
 
@@ -52,7 +53,7 @@ async def update_server(
     ):
         raise ValueError("Invalid provider response: server_code and test_code must be strings")
 
-    updated_server = strip_code_fences(data["server_code"])
+    updated_server = with_update_check_off(strip_code_fences(data["server_code"]))
     updated_tests = strip_code_fences(data["test_code"])
     if not updated_server:
         raise ValueError("Invalid provider response: server_code is empty")

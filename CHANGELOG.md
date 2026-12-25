@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Python servers that mcpforge writes (`generate`, `update`, self-heal, `init`, `demo`) start
+  without FastMCP's banner: `mcp.run(...)` gets `show_banner=False`. FastMCP 4 otherwise asks
+  pypi.org for a newer version when it shows the banner, so a start could contact a server. `FASTMCP_CHECK_FOR_UPDATES=off` switches the check off from outside, for servers
+  that were written before and for `fastmcp run`, which shows the banner itself. This is
+  FastMCP's own check only; code that a model writes into a server can still contact anybody.
 - FastMCP is now `>=4.2.11,<5` in the package, both generated-project templates, the
   pagination example generator and every Python example. Generated projects also ask for
   `mcp>=2.3.0,<3`, the SDK FastMCP 4 builds on, and the package asks for `pydantic>=2.12.0`,

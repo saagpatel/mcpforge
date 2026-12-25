@@ -59,4 +59,4 @@ async def get_forecast(city: str, days: int = 3) -> dict:
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    mcp.run(transport="streamable-http", show_banner=False)
