@@ -47,6 +47,19 @@ async def test_uv_works_on_the_project_that_was_named(project: Path, monkeypatch
     assert result["errors"][-1] == str(project / ".venv")
 
 
+async def test_a_test_launch_that_is_refused_is_reported(project: Path) -> None:
+    """The import check starts as usual, the tests do not."""
+    assert await uv_sync(project) is None
+    (project / "server.py").write_text("mcp = 1\n")
+    refused = ["sh", "-c", "echo 'sandbox_apply: not permitted' >&2; exit 71"]
+    commands = iter([sandbox.sandboxed_command, lambda *_: refused])
+    with patch("mcpforge.validator.sandboxed_command", lambda *args: next(commands)(*args)):
+        result = await validate(str(project))
+
+    assert (result["import_ok"], result["valid"], result["tests_run"]) == (True, False, 0)
+    assert "sandbox_apply: not permitted" in result["errors"][-1]
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs a Mac")
 @pytest.mark.parametrize("launcher", ["/usr/bin/sandbox-exec", "/nonexistent/sandbox-exec"])
 async def test_only_the_systems_sandbox_exec_starts(
@@ -86,6 +99,17 @@ def test_the_projects_ruff_settings_change_no_file(
 
     assert check_lint(server)[0].startswith("F401: ")
     assert server.read_bytes() == b"import os\n\nx = 1\n"
+
+
+def test_ruffs_own_variables_do_not_reach_it(tmp_path: Path, monkeypatch) -> None:
+    server, sentinel = tmp_path / "server.py", tmp_path / "sentinel"
+    server.write_text("import os\n")
+    sentinel.write_bytes(b"kept")
+    monkeypatch.setenv("RUFF_OUTPUT_FILE", str(sentinel))
+
+    assert check_lint(server)[0].startswith("F401: ")
+    assert sentinel.read_bytes() == b"kept"
+    assert not any(name.startswith("RUFF_") for name in sandbox.ruff_env())
 
 
 def test_a_folder_named_like_an_option_is_no_option(tmp_path: Path, monkeypatch) -> None:

@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--openapi-limit` must be at least 1.
 - Python validation chooses one environment and runs the import check and the tests with
   its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
-  reported; a `pytest` from elsewhere on `PATH` could run before. The result names the
+  reported; a `pytest` from elsewhere could run before. The result names the
   environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps, and
   a file named in `UV_ENV_FILE` is no longer read: export those variables instead.
 
@@ -51,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is a link, also a hard link. They used to read and write through it, which could reach a
   file outside the project.
 - Lint and `doctor` start `ruff` without your `PYTHONPATH`, which could load a `ruff.py`
-  from the current folder. Ruff no longer writes a cache.
+  from the current folder. Ruff no longer writes a cache, and `RUFF_*` variables no
+  longer reach it: `RUFF_OUTPUT_FILE` could make lint overwrite a file.
 - Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
   is started by its full path, and a step whose sandbox can't start is reported as failed.
 
@@ -62,8 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
-- The MCP server's `validate` also returns the `errors` when validation ran, and answers
-  `not_run` for a folder without a server instead of failing.
+- The MCP server's `validate` also returns the `errors` when validation ran. When the
+  tests fail before any of them has a result, their output is one of the errors.
+- `validate` answers at once for a folder without a server, and for one where `server.py`
+  or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
 
 ## [0.4.0] - 2026-12-24
 

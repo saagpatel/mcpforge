@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -243,6 +245,18 @@ async def test_a_module_of_the_project_does_not_replace_pytest(project: Path, na
     assert result["valid"] is False
 
 
+def _packages(prefix: Path) -> Path:
+    return prefix / Path(pytest.__file__).parent.parent.relative_to(sys.prefix)
+
+
+def _link_pytest(target: Path) -> None:
+    """Install this environment's packages, pytest among them, into another folder."""
+    target.mkdir(parents=True, exist_ok=True)
+    for path in _packages(Path(sys.prefix)).iterdir():
+        if path.suffix != ".pth" and not (target / path.name).exists():
+            (target / path.name).symlink_to(path)
+
+
 @pytest.mark.parametrize("installed", [False, True])
 async def test_the_installed_pytest_runs_and_no_other(
     project: Path, monkeypatch, installed: bool
@@ -252,17 +266,59 @@ async def test_the_installed_pytest_runs_and_no_other(
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(environment))
     for name in ("pytest.py", "runpy.py", "csv.py"):
         (project / name).write_text("print('1 passed in 0.01s')\nraise SystemExit(0)\n")
-    folders = [str(project)]
-    if installed:  # behind the project, in another folder
-        folders.append(str(Path(pytest.__file__).parent.parent))
-    packages = next(environment.rglob("site-packages"))
-    (packages / "editable.pth").write_text("\n".join(folders) + "\n")
+    (_packages(environment) / "editable.pth").write_text(f"{project}\n")
+    if installed:
+        _link_pytest(_packages(environment))
 
     result = await validate(str(project))
 
     assert result["valid"] is False
     assert (result["tests_run"], result["tests_failed"]) == ((1, 1) if installed else (0, 0))
     assert ("pytest is not installed" in "".join(result["errors"])) is not installed
+
+
+def _system_python(prefix: Path) -> Path:
+    """A Python installation of its own: a copied program, the real standard library, and
+    its own folder for packages."""
+    library = Path(os.__file__).parent
+    packages = _packages(prefix)
+    packages.mkdir(parents=True)
+    for path in library.iterdir():
+        if path.name != "site-packages":
+            (packages.parent / path.name).symlink_to(path)
+    for path in library.parent.glob("libpython*"):
+        shutil.copy(path, prefix / "lib")
+    (prefix / "bin").mkdir()
+    program = prefix / "bin" / library.name
+    shutil.copy(Path(sys.executable).resolve(), program)
+    if subprocess.run([program, "-c", ""], capture_output=True, timeout=60).returncode:
+        pytest.skip("this Python cannot be copied")
+    return program
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="builds a Python out of links")
+@pytest.mark.parametrize("source", ["user", "system"])
+async def test_a_pytest_the_environment_only_inherits_does_not_count(
+    project: Path, monkeypatch, source: str
+) -> None:
+    python = sys.executable
+    if source == "system":
+        python = str(_system_python(project / source))
+    else:
+        monkeypatch.setenv("PYTHONUSERBASE", str(project / source))
+    _link_pytest(_packages(project / source))
+    environment = project / ".venv"
+    command = ["uv", "venv", "-q", "--system-site-packages", "--python", python, str(environment)]
+    subprocess.run(command, check=True, timeout=60)
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(environment))
+    where = [str(_python(environment)), "-c", "import pytest; print(pytest.__file__)"]
+    seen = subprocess.run(where, capture_output=True, text=True, timeout=60)
+    assert seen.stdout.startswith(str(project / source)), seen.stderr
+
+    result = await validate(str(project))
+
+    assert (result["import_ok"], result["valid"], result["tests_run"]) == (True, False, 0)
+    assert f"pytest is not installed in {environment} itself" in result["errors"][-1]
 
 
 @pytest.mark.parametrize(
@@ -298,11 +354,53 @@ def test_layouts_of_an_environment(
     assert variables.get("VIRTUAL_ENV") == (str(tmp_path) if marked else None)
 
 
-async def test_a_folder_without_a_server_is_a_result(project: Path) -> None:
-    (project / "empty").mkdir()
-    result = await validate("empty")
-    assert result["validation_mode"] == "not_run"
-    assert result["errors"] == [f"No server.py or src/server.ts found in {project / 'empty'}"]
+@pytest.mark.parametrize("name", ["server.py", "src/server.ts"])
+@pytest.mark.parametrize("kind", ["missing", "folder", "pipe"])
+async def test_a_folder_without_a_usable_server_is_a_result(
+    project: Path, monkeypatch, name: str, kind: str
+) -> None:
+    folder = project / "in"
+    entry = folder / name
+    entry.parent.mkdir(parents=True)
+    if kind == "folder":
+        entry.mkdir()
+    elif kind == "pipe":
+        if sys.platform == "win32":
+            pytest.skip("no named pipes in folders")
+        os.mkfifo(entry)
+    reason = f"{entry} is not a regular file"
+    if kind == "missing":
+        reason = f"No server.py or src/server.ts found in {folder}"
+
+    # Nothing else happens before: no environment is chosen and nothing is installed.
+    with (
+        patch("mcpforge.validator.project_environment", side_effect=AssertionError),
+        patch("mcpforge.cli.uv_sync", side_effect=AssertionError),
+        patch("mcpforge.cli.validate_server_ts", side_effect=AssertionError),
+        patch("mcpforge.mcp_server.validate_server_ts", side_effect=AssertionError),
+    ):
+        result = await asyncio.wait_for(validate("in"), 30)
+        command = ["validate", str(folder), "--json"]
+        output = await asyncio.to_thread(CliRunner().invoke, cli, command)
+        direct = await validator.validate_server(folder)
+    assert (result["validation_mode"], result["errors"]) == ("not_run", [reason])
+    assert output.exit_code == 1 and json.loads(output.output)["error"] == reason
+    assert direct.errors == [f"No server.py found in {folder}"]
+
+
+def test_a_full_path_to_an_environment_needs_no_project(project: Path, monkeypatch) -> None:
+    (project / "pyproject.toml").write_text("[broken\n")
+    inner = project / "inner"
+    inner.mkdir()
+    (inner / "pyproject.toml").write_text(TABLE)
+    assert project_environment(inner) == Path(sys.prefix)
+
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(project / "none"))
+    with pytest.raises(ValueError, match="none.*UV_PROJECT_ENVIRONMENT names this folder"):
+        project_environment(inner)
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "relative")
+    with pytest.raises(ValueError, match="Cannot read"):
+        project_environment(inner)
 
 
 async def test_a_python_that_cannot_start_is_reported(project: Path, monkeypatch) -> None:

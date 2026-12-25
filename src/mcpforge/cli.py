@@ -42,7 +42,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links, strip_code_fences
-from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
+from mcpforge.validator import check_plan_conformance, entry_point, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -531,23 +531,18 @@ async def _run_update(
 async def _validate_command(path: str, json_output: bool = False) -> None:
     """Async logic for the validate command."""
     output_dir = Path(path)
-    server_py = output_dir / "server.py"
-    server_ts = output_dir / "src" / "server.ts"
-    if not server_py.exists() and not server_ts.exists():
+    try:
+        typescript = entry_point(output_dir).suffix == ".ts"
+    except ValueError as exc:
         if json_output:
-            _print_json(
-                {
-                    "path": str(output_dir.resolve()),
-                    "valid": False,
-                    "error": "No server.py or src/server.ts found",
-                }
-            )
+            error = {"path": str(output_dir.resolve()), "valid": False, "error": str(exc)}
+            _print_json(error)
         else:
-            console.print(f"[red]Error:[/red] No server.py or src/server.ts found in {output_dir}")
+            console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 
     if json_output:
-        if server_ts.exists() and not server_py.exists():
+        if typescript:
             result = await validate_server_ts(output_dir)
         else:
             sync_err = await uv_sync(output_dir)
@@ -563,7 +558,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         return
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
-        if server_ts.exists() and not server_py.exists():
+        if typescript:
             task = progress.add_task("Validating TypeScript server...", total=None)
             result = await validate_server_ts(output_dir)
         else:

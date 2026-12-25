@@ -26,7 +26,7 @@ from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links
-from mcpforge.validator import uv_sync, validate_server
+from mcpforge.validator import entry_point, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -277,15 +277,13 @@ async def validate(server_path: str) -> dict:
     A Python project needs its dependencies installed first (`uv sync` in its folder).
     """
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
-    if not (out_dir / "server.py").exists():
-        if (out_dir / "src" / "server.ts").exists():
-            result = await validate_server_ts(out_dir)
-        else:
-            missing = f"No server.py or src/server.ts found in {out_dir}"
-            result = ValidationNotRunResult(errors=[missing])
+    try:
+        typescript = entry_point(out_dir).suffix == ".ts"
+    except ValueError as exc:
+        result = ValidationNotRunResult(errors=[str(exc)])
     else:
         # No install: that runs the project's build code outside the sandbox.
-        result = await validate_server(out_dir)
+        result = await (validate_server_ts if typescript else validate_server)(out_dir)
     response = {
         "valid": _validation_passed(result),
         "structurally_valid": result.is_valid,
