@@ -6,67 +6,21 @@ run generated code without sandboxing. Controlled by environment:
 """
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
 
-def _leads_through(path: Path, folder: Path) -> bool:
-    """Whether ``path`` is ``folder`` or passes through it, however it is spelled.
+# uv wants a cache it can write to even when it installs nothing. The user's own cache is
+# no place for generated code to write, and uv can keep it in several folders, so sandboxed
+# commands get one inside the project. The project is the working directory of every command.
+UV_RUN = ("uv", "run", "--no-sync", "--cache-dir", ".venv/uv-cache")
 
-    Folders are compared by identity: ``/tmp/x`` and ``/private/tmp/x`` are the same one,
-    and so are two spellings that differ only in case on most Macs."""
-    for part in (path, *path.parents):
-        try:
-            if part.samefile(folder):
-                return True
-        except OSError:
-            continue  # this part, or the folder itself, does not exist
-    return False
-
-
-def _uv_cache_dir(output_dir: Path) -> Path:
-    """The one folder besides ``output_dir`` that the sandboxed uv may write to.
-
-    uv's cache is not always ``~/.cache/uv``: uv honors XDG_CACHE_HOME and its own settings,
-    and on a Mac it keeps using ``~/Library/Caches/uv`` when that older folder exists. So uv
-    is asked, from ``/`` on purpose: a generated project can carry its own ``cache-dir``.
-
-    Generated code must never decide what it may write to. Whenever the project could
-    influence the path, this returns ``output_dir``, which is writable already. That holds
-    for a relative UV_CACHE_DIR, which uv reads from inside the project and which may be a
-    symlink there, and for any path that leads through the project.
-    """
-    configured = os.environ.get("UV_CACHE_DIR")
-    if configured:
-        cache = Path(configured)
-    else:
-        try:
-            answer = subprocess.run(
-                ["uv", "cache", "dir", "--color", "never"],
-                cwd="/",
-                capture_output=True,
-                timeout=10,
-                check=True,
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            answer = b""
-        # Only the line ending goes: spaces are valid at the end of a folder name.
-        cache = Path(os.fsdecode(answer.removesuffix(b"\n")))
-        if not cache.is_absolute():
-            cache = Path.home() / ".cache" / "uv"
-    if not cache.is_absolute() or _leads_through(cache, output_dir):
-        return output_dir
-    resolved = cache.resolve()
-    if Path.home().resolve().is_relative_to(resolved):
-        return output_dir  # a setting this wide would open the whole home folder
-    return resolved
-
-
-# macOS seatbelt profile: deny-default, allow only what's needed. The two folders are
-# parameters, so a quote or a backslash in a path cannot change what the profile says.
+# macOS seatbelt profile: deny-default, allow only what's needed. Writes go to the project
+# and the temp folders. The project is a parameter, so nothing in its path can change the
+# rules, and it cannot be moved away: a link in its place would open another folder to the
+# next command.
 _SEATBELT_PROFILE = """\
 (version 1)
 (deny default)
@@ -74,11 +28,11 @@ _SEATBELT_PROFILE = """\
 (allow file-write*
     (literal "/dev/null")
     (subpath (param "OUTPUT_DIR"))
-    (subpath (param "UV_CACHE"))
     (subpath "/private/var/folders")
     (subpath "/var/folders")
     (subpath "/tmp")
 )
+(deny file-write-unlink (literal (param "OUTPUT_DIR")))
 (allow process-exec)
 (allow process-fork)
 (allow sysctl-read)
@@ -103,17 +57,8 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     if _SANDBOX_DISABLED or sys.platform != "darwin":
         return cmd
 
-    output = output_dir.resolve()
-    return [
-        "sandbox-exec",
-        "-p",
-        _SEATBELT_PROFILE,
-        "-D",
-        f"OUTPUT_DIR={output}",
-        "-D",
-        f"UV_CACHE={_uv_cache_dir(output)}",
-        *cmd,
-    ]
+    project = f"OUTPUT_DIR={output_dir.resolve()}"
+    return ["sandbox-exec", "-p", _SEATBELT_PROFILE, "-D", project, *cmd]
 
 
 def is_sandbox_enabled() -> bool:
