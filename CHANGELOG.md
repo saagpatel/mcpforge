@@ -20,23 +20,10 @@ This release collects six months of work since 0.3.4. For installers, the main
 change is that new servers and every bundled example now ask for
 `fastmcp>=3.4.10,<4`, so they no longer pick up FastMCP 4 unseen.
 
+The work on failure and pagination contracts moved to 0.5.0.
+
 ### Added
 
-- `mcpforge contracts`: shared contracts for failure outcomes and pagination,
-  with documentation, a CLI group and credential-free fixture checks.
-- `mcpforge contracts pagination-example` writes an installable example server
-  for cursor, offset or page-token pagination. Three of them are committed under
-  [examples/pagination](examples/pagination/).
-- Failure contracts for generated Python servers: defined behaviour for timeouts,
-  cancellation and cleanup, in `failure_contracts.json` and `failure_runtime.py`.
-  They are written when a tool declares a failure contract or pagination. An OpenAPI
-  operation with a recognised pagination parameter (`cursor`, `page_token`, `offset`
-  and similar) gets them without asking. All tools of that server that call an upstream
-  service are then generated to return a `status`, `failure` and `items` envelope
-  instead of the raw response. Check `status`: a failure there does not set `isError`.
-  Only the pagination examples and the contract fixtures set it.
-  Generated TypeScript servers don't have this; a TypeScript version of the runtime
-  is used by `mcpforge contracts fixtures` only.
 - A no-execute forge receipt for SafeForge, which also records the runtime
   inputs it was built from.
 - `scripts/stranger_test.sh`: installs mcpforge into an empty temporary folder
@@ -94,8 +81,6 @@ change is that new servers and every bundled example now ask for
   `pytest` on `PATH`, because every generated project installs its own.
 - TypeScript `--no-execute` and MCP `no_execute` write files without installing,
   type checking or running tests, and say so.
-- A generator's own cleanup is no longer interrupted by a timeout or
-  cancellation.
 - The interactive OpenAPI flow creates its client before refinement.
 - The reproducibility checker reports build failures with exit code 2.
 - Validation works on Macs where uv keeps its cache outside the project: the

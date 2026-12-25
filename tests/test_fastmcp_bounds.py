@@ -50,7 +50,6 @@ def test_package_templates_and_examples_are_covered() -> None:
     assert "pyproject.toml" in covered
     assert "src/mcpforge/templates/pyproject.toml.j2" in covered
     assert "src/mcpforge/templates/fastmcp.json.j2" in covered
-    assert "src/mcpforge/pagination/examples_gen.py" in covered
 
 
 def _without_the_limit(manifests: list[Path]) -> list[str]:
