@@ -6,7 +6,7 @@ import os
 import site
 import subprocess
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -65,6 +65,8 @@ def test_the_users_own_ruff_configuration_still_applies(tmp_path: Path, monkeypa
     settings.mkdir(parents=True)
     (settings / "ruff.toml").write_text('lint.ignore = ["F401"]\n')
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "empty"))
     monkeypatch.chdir(tmp_path)
     assert check_lint(server)[0].startswith("F401: ")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -94,26 +96,65 @@ def test_no_python_setting_runs_code_before_ruff(tmp_path: Path, monkeypatch) ->
     assert sandbox.ruff_command()[1] == "-I"
 
 
-def test_a_ruff_in_the_users_packages_is_found_last(tmp_path: Path, monkeypatch) -> None:
+def _stand_in(python: str, base: Path, variable: str) -> None:
+    """A ruff in the user's packages below `base`, that only says its folder's name."""
+    environment = {**os.environ, variable: str(base)}
+    if variable == "HOME":  # on Windows, these two take its place
+        environment.update(USERPROFILE=str(base), APPDATA=str(base))
+        environment.pop("PYTHONUSERBASE", None)
+    show = [python, "-c", "import site; print(site.getusersitepackages())"]
+    packages = subprocess.check_output(show, env=environment, text=True, timeout=60).strip()
+    assert packages.startswith(str(base))
+    ruff = Path(packages) / "ruff"
+    ruff.mkdir(parents=True)
+    (ruff / "__init__.py").touch()
+    (ruff / "__main__.py").write_text(f"raise SystemExit('{base.name}')\n")
+
+
+def test_a_ruff_in_the_users_packages_is_found(tmp_path: Path, monkeypatch) -> None:
     """As after `pip install --user -e`, where mcpforge itself is in another folder."""
+    command = ["uv", "venv", "-q", "--python", sys.executable, str(tmp_path / "bare")]
+    subprocess.run(command, check=True, timeout=60)
+    python = str(next((tmp_path / "bare").glob("*/python*")))
+    _stand_in(python, tmp_path / "home", "HOME")
+    _stand_in(python, tmp_path / "planted", "PYTHONUSERBASE")
     server = tmp_path / "server.py"
-    server.write_text("import os\n")
-    packages = Path(pytest.__file__).parent.parent
-    monkeypatch.setattr(sys, "executable", getattr(sys, "_base_executable", sys.executable))
+    server.touch()
+    monkeypatch.setattr(sys, "executable", python)
     monkeypatch.setattr(sandbox, "__file__", str(tmp_path / "src" / "mcpforge" / "sandbox.py"))
     monkeypatch.setattr(site, "ENABLE_USER_SITE", True)
-    monkeypatch.setattr(site, "USER_SITE", str(packages))
-    assert check_lint(server)[0].startswith("F401: ")
-
-    # The Python itself may have a ruff, but the one in a relative folder is never taken.
-    stand_in = tmp_path / "relative" / "ruff"
-    stand_in.mkdir(parents=True)
-    (stand_in / "__init__.py").touch()
-    (stand_in / "__main__.py").write_text("raise SystemExit('stand-in')\n")
+    monkeypatch.setenv("PYTHONUSERBASE", str(tmp_path / "planted"))
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(site, "USER_SITE", "relative")
-    assert "stand-in" not in "".join(check_lint(server))
-    assert "relative" not in sandbox.ruff_command()
+    for home, found in ((str(tmp_path / "home"), "home"), ("home", "ruff unavailable")):
+        for name in ("HOME", "USERPROFILE", "APPDATA"):
+            monkeypatch.setenv(name, home)
+        assert check_lint(server)[0].startswith(found)
+    monkeypatch.setattr(site, "ENABLE_USER_SITE", False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert check_lint(server)[0].startswith("ruff unavailable")
+
+
+def test_a_python_started_with_another_user_folder_does_not_take_its_ruff(tmp_path: Path) -> None:
+    python = getattr(sys, "_base_executable", sys.executable)
+    _stand_in(python, tmp_path / "planted", "PYTHONUSERBASE")
+    (tmp_path / "server.py").write_text("import os\n")
+    code = (
+        "import site; from pathlib import Path; from mcpforge.validator import check_lint; "
+        "print(site.ENABLE_USER_SITE, site.USER_SITE, check_lint(Path('server.py')))"
+    )
+    folders = [Path(sandbox.__file__).parent.parent, Path(pytest.__file__).parent.parent]
+    environment = {
+        **os.environ,
+        "PYTHONUSERBASE": str(tmp_path / "planted"),
+        "PYTHONPATH": os.pathsep.join(map(str, folders)),
+    }
+    environment.pop("PYTHONNOUSERSITE", None)
+    command = [python, "-c", code]
+    shown = subprocess.check_output(
+        command, cwd=tmp_path, env=environment, text=True, timeout=60
+    ).split(" ", 2)
+    assert shown[0] == "True" and shown[1].startswith(str(tmp_path / "planted"))
+    assert "planted" not in shown[2]
 
 
 def test_a_link_keeps_its_name_for_the_projects_rules(tmp_path: Path) -> None:
@@ -167,13 +208,4 @@ def test_ruff_starts_from_a_folder_with_a_path_separator_in_its_name(
         command, env=sandbox.ruff_env(), capture_output=True, text=True, timeout=60
     )
     assert run.stdout.splitlines() == ["own ['check', 'x.py']"], run.stderr
-
-
-@pytest.mark.parametrize(
-    ("path", "full"),
-    [(r"\packages", False), (r"C:packages", False), (r"C:\packages", True), (r"\\host\s\p", True)],
-)
-def test_a_users_folder_on_windows_needs_its_drive(monkeypatch, path: str, full: bool) -> None:
-    monkeypatch.setattr(site, "ENABLE_USER_SITE", True)
-    monkeypatch.setattr(site, "USER_SITE", path)
-    assert sandbox._users_packages(PureWindowsPath) == (path if full else "")
+    assert not list(tmp_path.rglob("__pycache__"))
