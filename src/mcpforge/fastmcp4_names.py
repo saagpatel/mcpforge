@@ -75,6 +75,65 @@ def _call_name(node: ast.Call) -> str:
     return ""
 
 
+def _fastmcp_client_names(tree: ast.AST) -> set[str]:
+    """How this file spells FastMCP's Client. Other libraries have a Client too."""
+    names = {"fastmcp.Client"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "fastmcp":
+            names.update(a.asname or a.name for a in node.names if a.name == "Client")
+    return names
+
+
+def _is_modern_client(node: ast.expr | None, clients: set[str]) -> bool:
+    """True for ``Client(...)`` from FastMCP that is not pinned to ``mode="legacy"``."""
+    if not isinstance(node, ast.Call) or _dotted(node.func) not in clients:
+        return False
+    return not any(
+        kw.arg == "mode" and isinstance(kw.value, ast.Constant) and kw.value.value == "legacy"
+        for kw in node.keywords
+    )
+
+
+def _modern_client_variables(scope: ast.AST, clients: set[str]) -> set[str]:
+    """Names that visibly hold a modern FastMCP client: bound by this ``with``, or
+    assigned once in this function."""
+    if isinstance(scope, (ast.With, ast.AsyncWith)):
+        return {
+            item.optional_vars.id
+            for item in scope.items
+            if isinstance(item.optional_vars, ast.Name)
+            and _is_modern_client(item.context_expr, clients)
+        }
+    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return set()
+    assigned: dict[str, list[ast.expr]] = {}
+    for child in ast.walk(scope):
+        if isinstance(child, ast.Assign):
+            for target in child.targets:
+                if isinstance(target, ast.Name):
+                    assigned.setdefault(target.id, []).append(child.value)
+    return {
+        name
+        for name, values in assigned.items()
+        if len(values) == 1 and _is_modern_client(values[0], clients)
+    }
+
+
+def _modern_pings(tree: ast.AST, clients: set[str]) -> list[tuple[int, str]]:
+    """``X.ping()`` on a modern FastMCP client. Anything else that happens to be called
+    ``client``, such as a Redis connection, is left alone."""
+    found: set[tuple[int, str]] = set()
+    for scope in ast.walk(tree):
+        variables = _modern_client_variables(scope, clients)
+        for child in ast.walk(scope) if variables else ():
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
+                owner = child.func.value
+                if child.func.attr == "ping" and isinstance(owner, ast.Name):
+                    if owner.id in variables:
+                        found.add((child.lineno, owner.id))
+    return sorted(found)
+
+
 def _elicit_without_response_type(node: ast.Call) -> bool:
     for keyword in node.keywords:
         if keyword.arg == "response_type":
@@ -87,7 +146,7 @@ def _elicit_without_response_type(node: ast.Call) -> bool:
     return True
 
 
-def _check_call(node: ast.Call) -> list[tuple[str, str]]:
+def _check_call(node: ast.Call, clients: set[str]) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     func = node.func
     name = _call_name(node)
@@ -155,7 +214,7 @@ def _check_call(node: ast.Call) -> list[tuple[str, str]]:
                     else "return a ToolResult",
                 )
             )
-    if name == "Client" and node.args:
+    if _dotted(func) in clients and node.args:
         first = node.args[0]
         if (
             isinstance(first, ast.Constant)
@@ -167,15 +226,6 @@ def _check_call(node: ast.Call) -> list[tuple[str, str]]:
                     f'Client("{first.value}")',
                     f'Client(Path("{first.value}")); a bare string path is deprecated and '
                     "a string will only mean a URL in FastMCP 5",
-                )
-            )
-    if name == "ping" and isinstance(func, ast.Attribute):
-        if _dotted(func.value) in {"client", "self.client"}:
-            found.append(
-                (
-                    "client.ping()",
-                    "drop the call, or open the client with mode='legacy'; ping raises "
-                    "'Method not found' on 2026-07-28 connections",
                 )
             )
     for factory_keyword in ("httpx_client_factory", "http_client"):
@@ -245,6 +295,15 @@ def check_removed_names(code: str, *, path: str = "") -> list[Finding]:
     def add(name: str, line: int, instead: str) -> None:
         results.append(Finding(name=name, line=line, instead=instead, path=path))
 
+    clients = _fastmcp_client_names(tree)
+    for line, client in _modern_pings(tree, clients):
+        add(
+            f"{client}.ping()",
+            line,
+            "drop the call, or open the client with mode='legacy'; ping raises "
+            "'Method not found' on 2026-07-28 connections",
+        )
+
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
             replacement = REMOVED_MODULES.get(node.module)
@@ -262,7 +321,7 @@ def check_removed_names(code: str, *, path: str = "") -> list[Finding]:
                 if alias.name in REMOVED_MODULES:
                     add(f"import {alias.name}", node.lineno, REMOVED_MODULES[alias.name])
         elif isinstance(node, ast.Call):
-            for name, instead in _check_call(node):
+            for name, instead in _check_call(node, clients):
                 add(name, node.lineno, instead)
             if _call_name(node) == "McpError" and node.args:
                 add(
