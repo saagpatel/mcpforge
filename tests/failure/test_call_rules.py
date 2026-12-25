@@ -23,6 +23,8 @@ KINDS = {
     "encoding": "malformed",
     "own_timeout": "timeout",
     "error": "upstream_error",
+    "asyncio group": "upstream_error",
+    "anyio group": "upstream_error",
 }
 DETAILS = {
     "malformed": "upstream returned malformed data",
@@ -36,7 +38,22 @@ class Unwind(BaseException):
     """Control flow outside Exception."""
 
 
-def fail(what):
+async def group_with_a_failing_child(kind, seconds):
+    async def child():
+        await asyncio.sleep(seconds)
+        raise OSError("private")
+
+    if kind == "asyncio group":
+        async with asyncio.TaskGroup() as group:
+            group.create_task(child())
+    else:
+        async with anyio.create_task_group() as group:
+            group.start_soon(child)
+
+
+async def fail(what):
+    if what in ("asyncio group", "anyio group"):
+        await group_with_a_failing_child(what, 0)
     if what == "error":
         raise RuntimeError("private")
     if what == "decode":
@@ -46,7 +63,9 @@ def fail(what):
     if what == "own_timeout":
         raise TimeoutError("private")
     if what == "own_cancel":
-        raise asyncio.CancelledError
+        future = asyncio.get_running_loop().create_future()
+        future.cancel()
+        await future
     if what == "unwind":
         raise Unwind
 
@@ -54,8 +73,9 @@ def fail(what):
 def make_case(rng, **fixed):
     def pause(scale=300):
         # "block" holds the event loop, so that no timer can run in the meantime.
-        # "ignore" swallows a cancellation and goes on.
-        mode = rng.choice(["wait", "wait", "wait", "block", "ignore"])
+        # "ignore" swallows a cancellation and goes on. The groups wait for a child that
+        # fails, and handle that; on Python 3.12 this can leave Task.cancelling() raised.
+        mode = rng.choice(["wait", "wait", "block", "ignore", "asyncio group", "anyio group"])
         return [mode, rng.random() * rng.choice([1, scale])]
 
     case = {
@@ -67,6 +87,7 @@ def make_case(rng, **fixed):
         "last": rng.choice(["end", "end", "end", "hang", "own_cancel", "unwind", *KINDS]),
         "cleanup": pause(),
         "closes": rng.choice(["ok", "ok", "hang", "unwind", *KINDS]),
+        "request": rng.random() < 0.6,  # cancelled as MCP does it, or by Task.cancel()
         "cancels": sorted(rng.uniform(0, 1500) for _ in range(rng.choice([0, 0, 1, 2]))),
     } | fixed
     if case["closes"] == "invalid":
@@ -97,16 +118,17 @@ def check(case, log):
             else:
                 kind, open_ = KINDS.get(name), False
     names = [name for name, _ in log["events"]]
-    if log["cancelled"] is not None:
-        assert all(at <= log["cancelled"] for name, at in log["events"] if name == "read")
-    own_cancel = [at for name, at in log["events"] if name == "own_cancel"]
+    used = [m for m, _ in [case["factory"], *case["steps"], case["cleanup"]]]
+    used += [case["last"], case["closes"]]
     if "unwind" in names or "closed:unwind" in names:
         # A cancellation that arrives later, while closing, replaces it.
         assert log["outcome"] == "unwind" or (log["cancelled"] and log["outcome"] == "cancelled")
-    elif log["cancelled"] is not None or (own_cancel and own_cancel[0] < deadline):
+    elif log["cancelled"] is not None and case["request"]:
+        assert log["outcome"] == "cancelled" and log["caught"], "the scope must get its own back"
+    elif log["cancelled"] is not None and any("ignore" in m or "group" in m for m in used):
+        pass  # A plain cancellation is lost if the operation swallows or replaces it.
+    elif log["cancelled"] is not None or "own_cancel" in names:
         assert log["outcome"] == "cancelled"
-    elif own_cancel and log["outcome"] == "cancelled":
-        pass  # Raised by blocking code after the deadline, before the timer could run.
     elif kind is None:
         assert log["outcome"] == {"status": "complete", "failure": None, "items": items}
     else:
@@ -121,7 +143,7 @@ def check(case, log):
             },
             "items": items if partial else 0,
         }
-    if all(mode == "wait" for mode, _ in [case["factory"], *case["steps"]]):
+    if all(mode not in ("block", "ignore") for mode, _ in [case["factory"], *case["steps"]]):
         reading_ended = [at for name, at in log["events"] if name == "closing"]
         assert min([log["returned"], *reading_ended]) <= deadline + 1e-4, "ran past the deadline"
     # Every stream is closed once, before the call returns, and only the caller's
@@ -166,6 +188,12 @@ async def run_case(case):
         if mode == "block":
             loop.now += ms / 1000
             return
+        if mode in ("asyncio group", "anyio group"):
+            try:
+                await group_with_a_failing_child(mode, ms / 1000)
+            except* OSError:
+                pass
+            return
         try:
             await asyncio.sleep(ms / 1000)
         except asyncio.CancelledError:
@@ -177,7 +205,7 @@ async def run_case(case):
             await asyncio.Event().wait()
         if case["last"] == "own_cancel":
             note("own_cancel")
-        fail(case["last"])
+        await fail(case["last"])
 
     async def generator():
         for index, delay in enumerate(case["steps"], 1):
@@ -235,7 +263,7 @@ async def run_case(case):
                 note("interrupted")
                 raise
             note(f"closed:{case['closes']}")
-            fail(case["closes"])
+            await fail(case["closes"])
 
     async def operation():
         await pause(case["factory"])
@@ -245,23 +273,31 @@ async def run_case(case):
         if case["last"] not in ("end", "hang", "invalid"):
             log["events"].pop()
             note(case["last"])
-            fail(case["last"])
+            await fail(case["last"])
         return "invalid" if case["last"] == "invalid" else {"value": 1}
 
     contract = {"retryable": True, "partial_result_allowed": case["partial"]}
     timeout = None if case["timeout"] is None else case["timeout"] / 1000
-    task = asyncio.create_task(call_operation(operation, contract, timeout, {"type": "object"}))
+    scope = anyio.CancelScope()
+
+    async def request():
+        with scope:
+            return await call_operation(operation, contract, timeout, {"type": "object"})
+
+    task = asyncio.create_task(request())
 
     def cancel():
-        if task.cancel() and log["cancelled"] is None:
+        if not task.done() and log["cancelled"] is None:
             log["cancelled"] = loop.now * 1000
+        scope.cancel() if case["request"] else task.cancel()
 
     handles = [loop.call_later(at / 1000, cancel) for at in case["cancels"]]
     await asyncio.wait({task})
     log["returned"] = loop.now * 1000
     for handle in handles:
         handle.cancel()
-    if task.cancelled():
+    log["caught"] = scope.cancelled_caught
+    if task.cancelled() or scope.cancelled_caught:
         log["outcome"] = "cancelled"
     elif isinstance(task.exception(), Unwind):
         log["outcome"] = "unwind"
@@ -399,7 +435,9 @@ def test_client_cancellation_cuts_off_cleanup_without_a_shield(shield, closed_by
     assert steps == (["sent", "confirmed"] if shield else ["sent"])
 
 
-@pytest.mark.parametrize("instead", ["raise", "return", "yield"])
+@pytest.mark.parametrize(
+    "instead", ["raise", "return", "yield", "uncancel", "cancelled future", "failing group"]
+)
 def test_scope_gets_its_own_cancellation_back(instead):
     """Also when the operation raises or returns something else instead."""
 
@@ -409,7 +447,13 @@ def test_scope_gets_its_own_cancellation_back(instead):
         except asyncio.CancelledError:
             if instead == "raise":
                 raise RuntimeError("cleanup failed") from None
-            return {"value": 1}
+            if instead == "uncancel":
+                asyncio.current_task().uncancel()
+        if instead == "cancelled future":
+            await fail("own_cancel")
+        if instead == "failing group":
+            await fail("asyncio group")
+        return {"value": 1}
 
     async def stream():
         while True:
@@ -421,3 +465,39 @@ def test_scope_gets_its_own_cancellation_back(instead):
 def test_generated_servers_have_anyio_and_may_import_it_and_the_runtime():
     assert any(name.startswith("anyio") for name in importlib.metadata.requires("mcp"))
     assert check_security("import anyio\nfrom failure_runtime import call_operation\n") == []
+
+
+@pytest.mark.parametrize("kind", ["asyncio group", "anyio group"])
+@pytest.mark.parametrize("then_wait", [False, True])
+def test_a_failing_group_is_no_cancellation(kind, then_wait):
+    """Python 3.12 can leave Task.cancelling() raised after such a group."""
+
+    async def operation():
+        try:
+            await group_with_a_failing_child(kind, 0.01)
+        except* OSError:
+            if not then_wait:
+                raise
+        await asyncio.sleep(60)
+
+    result = asyncio.run(call_operation(operation, CONTRACT, 0.1))
+    assert result["failure"]["kind"] == ("timeout" if then_wait else "upstream_error")
+
+
+@pytest.mark.parametrize("name", ["aclose", "__aiter__"])
+def test_a_property_that_raises_is_an_error_of_the_operation(name):
+    class Stream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            json.loads("{bad")
+
+    setattr(Stream, name, property(lambda self: fail_now()))
+
+    def fail_now():
+        raise RuntimeError("private")
+
+    result = asyncio.run(call_operation(Stream(), CONTRACT, 5))
+    # The first failure decides: the malformed read, or the stream that never started.
+    assert result["failure"]["kind"] == ("malformed" if name == "aclose" else "upstream_error")

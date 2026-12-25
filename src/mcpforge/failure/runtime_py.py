@@ -1,4 +1,6 @@
-"""Vendable stdlib runtime: type, required, properties, items, enum schema keywords.
+"""Vendable runtime; needs anyio, which comes with mcp.
+
+Schema keywords: type, required, properties, items, enum.
 
 A cancellation directive precedes the steps it counts; a hang counts as a step.
 The descriptor receives ``_released`` and, on cancellation, ``_cancelled_outcome``.
@@ -9,6 +11,9 @@ import asyncio
 import inspect
 import json
 import math
+
+from anyio import CancelScope
+from anyio.lowlevel import checkpoint_if_cancelled
 
 _TRANSIENT = {"timeout", "upstream_error", "cursor_expired", "page_shifted"}
 _DETAILS = {
@@ -95,26 +100,30 @@ def _valid(value, schema):
 async def call_operation(operation, contract, timeout_s, response_schema=None):
     """Run an async callable or iterator under a deadline and return its outcome.
 
-    The operation runs in the caller's task, as under ``asyncio.timeout``. The deadline
-    covers it up to its last item; closing a stream comes after that. Cancellation and
-    exceptions outside ``Exception`` propagate.
+    The operation runs in the caller's task. An ``Exception`` becomes an outcome; a
+    ``CancelledError`` and everything else outside ``Exception`` is passed on. The
+    deadline covers the operation up to its last item; closing a stream comes after that.
     """
+    try:
+        outcome = await _run_operation(operation, contract, timeout_s, response_schema)
+    except asyncio.CancelledError:
+        # MCP cancels a request through an anyio scope, which takes back only its own
+        # CancelledError. If such a scope is cancelled, this raises that one instead.
+        await checkpoint_if_cancelled()
+        raise
+    await checkpoint_if_cancelled()
+    return outcome
+
+
+async def _run_operation(operation, contract, timeout_s, response_schema):
     loop = asyncio.get_running_loop()
-    task = asyncio.current_task()
-    cancel_requests = task.cancelling()
-    deadline = None if timeout_s is None else loop.time() + max(0, timeout_s)
-    scope = asyncio.timeout_at(deadline)
+    deadline = math.inf if timeout_s is None else loop.time() + max(0, timeout_s)
     items = []
     kind = iterator = None
 
-    def late():
-        # Work that never suspends keeps the timer in scope from firing.
-        return scope.expired() or (deadline is not None and loop.time() >= deadline)
-
     def check():
-        # The operation may have swallowed the CancelledError of a cancellation or of the
-        # deadline. Stop reading for both; a cancellation is raised below, after closing.
-        if late() or task.cancelling() > cancel_requests:
+        # Also without the scope: work that never suspends keeps its timer from firing.
+        if scope.cancel_called or loop.time() >= deadline:
             raise TimeoutError
 
     def accept(value):
@@ -124,7 +133,7 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
         items.append(value)
 
     try:
-        async with scope:
+        with CancelScope(deadline=deadline) as scope:
             value = operation() if callable(operation) else operation
             if inspect.isawaitable(value):
                 value = await value
@@ -141,25 +150,21 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
                     except StopAsyncIteration:
                         break
                     accept(item)
-                check()
             else:
                 accept(value)
+        check()
     except Exception as error:
-        kind = "timeout" if late() else _failure_kind(error)
+        late = scope.cancel_called or loop.time() >= deadline
+        kind = "timeout" if late else _failure_kind(error)
     finally:
         # The first failure decides: an error while closing counts only without one,
         # and never replaces a cancellation that is on its way to the caller.
-        close = getattr(iterator, "aclose", None)
-        if close is not None:
-            try:
+        try:
+            close = getattr(iterator, "aclose", None)
+            if close is not None:
                 await close()
-            except Exception as error:
-                kind = kind or _failure_kind(error)
-    if task.cancelling() > cancel_requests:
-        # An anyio scope, such as the one MCP cancels a request with, accepts only its own
-        # CancelledError and repeats it at every wait. Plain asyncio gets a new one.
-        await asyncio.sleep(0)
-        raise asyncio.CancelledError
+        except Exception as error:
+            kind = kind or _failure_kind(error)
     if kind is None:
         return {"status": "complete", "failure": None, "items": items}
     outcome = resolve_failure(contract, kind, bool(items), _DETAILS[kind])

@@ -39,8 +39,8 @@ generates code, also in a dry run.
 
 ## What a call promises
 
-`call_operation` runs the operation in the caller's own task, the way
-`asyncio.timeout` does. It adds the outcome envelope and these rules:
+`call_operation` runs the operation in the caller's own task, inside an anyio cancel scope
+with a deadline. It adds the outcome envelope and these rules:
 
 - **Deadline.** It covers the operation up to its last item. A value, an item, the end
   of a stream or an error that arrives at or after the deadline is a `timeout`, also when
@@ -52,17 +52,18 @@ generates code, also in a dry run.
   `httpx.TimeoutException`.
 - **First failure.** The runtime closes a stream with `aclose()` after its last item. An
   error while closing decides the outcome only if nothing failed before.
-- **Cancellation.** A cancelled call raises `CancelledError`, whatever the operation does
-  with it. The operation can also raise `CancelledError` itself; that cancels the call.
-  Exceptions outside `Exception`, such as `GeneratorExit`, propagate too, also instead of
-  a cancellation.
+- **Cancellation.** An `Exception` of the operation becomes an outcome. A `CancelledError`
+  is passed on, never turned into an outcome, and so is everything else outside
+  `Exception`, such as `GeneratorExit`. When a client cancels a request, the call ends
+  with that cancellation, whatever the operation does with it.
 
 What it does not promise:
 
-- **Cleanup that waits can be cut off when a client cancels.** MCP cancels a request
-  through an anyio scope, which cancels again at every `await` until the call has ended.
-  So `aclose()` and a generator's own `finally` stop at their first real wait. Put cleanup
-  that has to finish, such as a rollback or an unlock, into a shield:
+- **Cleanup that waits can be cut off,** by a client that cancels and by the deadline. Both
+  cancel again at every `await`, not only once. So a generator's own `finally` stops at its
+  first real wait. `aclose()` by the runtime comes after the deadline, so only a client
+  cuts it off. Put cleanup that has to finish, such as a rollback or an unlock, into a
+  shield:
 
   ```python
   finally:
@@ -74,11 +75,12 @@ What it does not promise:
 - **Cleanup has no time limit.** The call returns when the operation has ended and its
   stream is closed. Cleanup that hangs holds the call; behind a shield not even the client
   can end it. Use `anyio.move_on_after(5, shield=True)` for a limit.
-- **The deadline can interrupt a generator's own `finally`,** once, if the generator ended
-  or failed by itself. It is part of the same step. An error it raises replaces the
-  generator's earlier error. The deadline does not interrupt `aclose()` by the runtime.
+- **A generator's own `finally` is part of its step.** An error it raises replaces the
+  generator's earlier error.
 - **Blocking code can't be interrupted.** Neither can an operation that ignores
   cancellation.
+- **A plain asyncio cancellation can get lost** if the operation swallows it or raises an
+  ordinary error instead, as in any asyncio code. MCP requests are not affected.
 - **A synchronous generator is not a stream.** It counts as one value.
 - **Context variables are not isolated.** What the operation sets stays set in the caller.
 
