@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import click
-from rich.console import Console
 from rich.live import Live
 from rich.markup import escape
 from rich.panel import Panel
@@ -39,6 +38,7 @@ from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.replay_client import ReplayClient
 from mcpforge.self_heal import attempt_fix
 from mcpforge.template_hints import TEMPLATE_HINTS
+from mcpforge.terminal import Commands, Terminal, log_to_terminal
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
 from mcpforge.utils import refuse_links, strip_code_fences
@@ -52,7 +52,7 @@ from mcpforge.writer import (
     write_server_ts,
 )
 
-console = Console()
+console = Terminal()
 
 
 def _create_cli_client(provider: str, model: str):
@@ -105,7 +105,7 @@ def _load_init_template(name: str) -> str:
 
 def _display_plan(plan: ServerPlan) -> None:
     """Display a ServerPlan as a Rich table."""
-    table = Table(title=f"[bold]{plan.name}[/bold] ({plan.slug})", show_header=True)
+    table = Table(title=f"[bold]{escape(plan.name)}[/bold] ({escape(plan.slug)})", show_header=True)
     table.add_column("Tool", style="cyan")
     table.add_column("Params")
     table.add_column("Returns", style="green")
@@ -113,7 +113,7 @@ def _display_plan(plan: ServerPlan) -> None:
         params = ", ".join(
             f"{p.name}: {p.type}" + ("?" if not p.required else "") for p in tool.params
         )
-        table.add_row(tool.name, params or "—", tool.return_type)
+        table.add_row(escape(tool.name), escape(params) or "—", escape(tool.return_type))
     console.print(table)
 
 
@@ -125,11 +125,11 @@ def _display_results(
 ) -> None:
     """Display final validation results as a Rich panel."""
     if isinstance(result, ValidationNotRunResult):
-        details = "\n".join(result.errors)
+        details = escape("\n".join(result.errors))
         console.print(
             Panel(
                 f"Status: [red]INVALID[/red]; validation not run\n"
-                f"Output: {output_path}\n"
+                f"Output: {escape(str(output_path))}\n"
                 f"Tests: not run\n\n{details}",
                 title="mcpforge result",
             )
@@ -139,7 +139,7 @@ def _display_results(
         console.print(
             Panel(
                 f"Status: [green]GENERATED[/green]; validation not run\n"
-                f"Output: {output_path}\n"
+                f"Output: {escape(str(output_path))}\n"
                 "TypeScript type check: not run\n"
                 "Generated tests: not run",
                 title="mcpforge result",
@@ -155,7 +155,7 @@ def _display_results(
     )
     lines = [
         f"Status: {status}",
-        f"Output: {output_path}",
+        f"Output: {escape(str(output_path))}",
         f"Syntax: {'✓' if result.syntax_ok else '✗'}",
         f"Lint: {'✓' if not result.lint_errors else f'✗ ({len(result.lint_errors)} errors)'}",
         f"Import: {'✓' if result.import_ok else '✗'}",
@@ -167,7 +167,7 @@ def _display_results(
         lines.append("")
         lines.append("[red]Errors:[/red]")
         for err in result.errors[:5]:
-            lines.append(f"  {err}")
+            lines.append(f"  {escape(err)}")
     console.print(Panel("\n".join(lines), title="mcpforge result"))
 
 
@@ -283,7 +283,7 @@ async def _run_generate(
         # Stage 3: Write files
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server_ts(plan, server_code, test_code, output_path, force=force)
-        console.print(f"[dim]Written to {output_path}[/dim]")
+        console.print(f"[dim]Written to {escape(str(output_path))}[/dim]")
 
         # Stage 4: Validate only when execution is allowed (no self-heal for TS).
         if no_execute:
@@ -314,13 +314,13 @@ async def _run_generate(
 
             output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
             write_server_multi(plan, files, test_code, output_path, force=force)
-            console.print(f"[dim]Written to {output_path} ({len(files)} files)[/dim]")
+            console.print(f"[dim]Written to {escape(str(output_path))} ({len(files)} files)[/dim]")
 
             # Plan-to-code conformance check
             main_code = files.get("server.py", "")
             conformance_warnings = check_plan_conformance(main_code, plan)
             for warning in conformance_warnings:
-                console.print(f"[yellow]Warning:[/yellow] {warning}")
+                console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
             with Progress(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
@@ -398,12 +398,12 @@ async def _run_generate(
         # Stage 3: Write files
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server(plan, server_code, test_code, output_path, force=force)
-        console.print(f"[dim]Written to {output_path}[/dim]")
+        console.print(f"[dim]Written to {escape(str(output_path))}[/dim]")
 
         # Plan-to-code conformance check
         conformance_warnings = check_plan_conformance(server_code, plan)
         for warning in conformance_warnings:
-            console.print(f"[yellow]Warning:[/yellow] {warning}")
+            console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
         # Stage 4: Sync + Validate
         with Progress(
@@ -462,7 +462,7 @@ async def _run_update(
     output_dir = Path(path)
     client = _create_cli_client(provider, model)
 
-    console.print(Panel(request, title="Update request"))
+    console.print(Panel(escape(request), title="Update request"))
 
     if not yes:
         click.confirm("Apply update?", abort=True)
@@ -487,7 +487,7 @@ async def _run_update(
 
     (output_dir / "server.py").write_text(server_code, encoding="utf-8")
     (output_dir / "test_server.py").write_text(test_code, encoding="utf-8")
-    console.print(f"[dim]Updated {output_dir / 'server.py'}[/dim]")
+    console.print(f"[dim]Updated {escape(str(output_dir / 'server.py'))}[/dim]")
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Installing dependencies (uv sync)...", total=None)
@@ -542,7 +542,8 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
                 }
             )
         else:
-            console.print(f"[red]Error:[/red] No server.py or src/server.ts found in {output_dir}")
+            missing = f"No server.py or src/server.ts found in {output_dir}"
+            console.print(f"[red]Error:[/red] {escape(missing)}")
         raise SystemExit(1)
 
     if json_output:
@@ -575,7 +576,7 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         progress.remove_task(task)
 
     if isinstance(result, ValidationNotRunResult):
-        console.print(f"[red]Validation not run:[/red] {result.errors[0]}")
+        console.print(f"[red]Validation not run:[/red] {escape(result.errors[0])}")
         raise SystemExit(1)
 
     table = Table(title="Validation Results")
@@ -597,16 +598,17 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if result.errors:
         for err in result.errors:
-            console.print(f"  [yellow]{err}[/yellow]")
+            console.print(f"  [yellow]{escape(err)}[/yellow]")
 
     if not _validation_passed(result):
         raise SystemExit(1)
 
 
-@click.group()
+@click.group(cls=Commands)
 @click.version_option(version=__version__, prog_name="mcpforge")
 def cli() -> None:
     """mcpforge — Generate FastMCP 3.x MCP servers from plain-English descriptions."""
+    log_to_terminal()
 
 
 @cli.command()
@@ -969,7 +971,7 @@ def list_servers(path: str, recursive: bool, json_output: bool) -> None:
     if not servers:
         console.print("[dim]No mcpforge servers found.[/dim]")
         return
-    table = Table(title=f"mcpforge servers in {root}")
+    table = Table(title=f"mcpforge servers in {escape(str(root))}")
     table.add_column("Name", style="cyan")
     table.add_column("Language")
     table.add_column("Tools", justify="right")
@@ -977,11 +979,11 @@ def list_servers(path: str, recursive: bool, json_output: bool) -> None:
     table.add_column("Path", style="dim")
     for server in servers:
         table.add_row(
-            server.name,
+            escape(server.name),
             server.language,
             str(server.tool_count),
             "✓" if server.has_tests else "—",
-            str(server.path),
+            escape(str(server.path)),
         )
     console.print(table)
 
@@ -999,32 +1001,33 @@ def inspect_cmd(path: str, json_output: bool) -> None:
         _print_json(info)
         return
 
-    table = Table(title=f"mcpforge inspect: {info['name']}")
+    table = Table(title=f"mcpforge inspect: {escape(info['name'])}")
     table.add_column("Field", style="cyan")
     table.add_column("Value")
-    table.add_row("Path", info["path"])
+    table.add_row("Path", escape(info["path"]))
     table.add_row("Language", info["language"])
     table.add_row(
         "Tools",
-        Text(f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"),
+        escape(f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"),
     )
     if info["tools"].get("unsure"):
-        table.add_row("Tool names to check", Text(", ".join(info["tools"]["unsure"])))
+        table.add_row("Tool names to check", escape(", ".join(info["tools"]["unsure"])))
     if "parse_error" in info["tools"]:
-        table.add_row("Parse error", Text(info["tools"]["parse_error"]))
+        table.add_row("Parse error", escape(info["tools"]["parse_error"]))
     table.add_row(
         "Resources",
-        f"{info['resources']['count']} ({', '.join(info['resources']['names']) or 'none'})",
+        f"{info['resources']['count']} ({escape(', '.join(info['resources']['names'])) or 'none'})",
     )
     table.add_row(
-        "Prompts", f"{info['prompts']['count']} ({', '.join(info['prompts']['names']) or 'none'})"
+        "Prompts",
+        f"{info['prompts']['count']} ({escape(', '.join(info['prompts']['names'])) or 'none'})",
     )
     table.add_row("Tests", "present" if info["tests"]["present"] else "missing")
-    table.add_row("Env Vars", ", ".join(info["env_vars"]) or "none")
+    table.add_row("Env Vars", escape(", ".join(info["env_vars"])) or "none")
     table.add_row("Remote MCP Config Complete", "yes" if info["remote_mcp"]["ready"] else "no")
     table.add_row("Validation Ready", "yes" if info["validation_ready"] else "no")
     if info["missing_files"]:
-        table.add_row("Missing", ", ".join(info["missing_files"]))
+        table.add_row("Missing", escape(", ".join(info["missing_files"])))
     console.print(table)
 
 
@@ -1133,5 +1136,6 @@ def init(
         console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise SystemExit(1)
 
-    console.print(f"[green]✓[/green] Scaffolded [bold]{name}[/bold] at {output_path}")
-    console.print(f"[dim]cd {output_path} && uv sync && uv run pytest[/dim]")
+    folder = escape(str(output_path))
+    console.print(f"[green]✓[/green] Scaffolded [bold]{escape(name)}[/bold] at {folder}")
+    console.print(f"[dim]cd {folder} && uv sync && uv run pytest[/dim]")
