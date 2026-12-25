@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import venv
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from mcpforge.models import KNOWN_PACKAGES, PromptDef, ResourceDef, ServerPlan, ToolDef
 from mcpforge.sandbox import RUFF_MISSING
 from mcpforge.validator import (
-    _RUN_PYTEST,
+    _PYTEST,
     check_import,
     check_lint,
     check_packages,
@@ -718,18 +719,30 @@ async def test_the_tests_run_with_the_projects_own_pytest(tmp_path, monkeypatch,
     assert not ran.exists()
 
 
-def test_the_users_pythonpath_still_counts_for_the_tests(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("variables", "test", "expected"),
+    [
+        ({"PYTHONPATH": "more"}, "from helper_of_the_user import x", 0),
+        ({"PYTHONPATH": "more" + os.pathsep}, "from server import x", 0),  # the current folder
+        ({"PYTHONPATH": "more"}, "from server import x", 1),
+        ({"PYTHONWARNINGS": "error"}, "import warnings; warnings.warn('x')", 1),
+        ({}, "import warnings; warnings.warn('x')", 0),
+    ],
+)
+def test_python_settings_count_as_with_the_pytest_command(
+    tmp_path, variables, test, expected
+) -> None:
     (tmp_path / "more").mkdir()
-    (tmp_path / "more" / "helper_of_the_user.py").write_text("x = 1\n")
-    (tmp_path / "test_server.py").write_text(
-        "from helper_of_the_user import x\n\n\ndef test_x():\n    assert x == 1\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", _RUN_PYTEST, "test_server.py", "-p", "no:cacheprovider"],
-        cwd=tmp_path,
-        env={**os.environ, "PYTHONPATH": "more"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0 and "1 passed" in result.stdout, result.stdout + result.stderr
+    for module in ("server.py", "more/helper_of_the_user.py"):
+        (tmp_path / module).write_text("x = 1\n")
+    (tmp_path / "test_server.py").write_text(f"def test_x():\n    {test}\n")
+    own = Path(sys.executable).with_name("pytest")
+    options = ["test_server.py", "--import-mode=importlib", "-p", "no:cacheprovider"]
+    options += ["-p", "no:asyncio"]  # it warns by itself
+    unset = ("PYTHONPATH", "PYTHONWARNINGS", "PYTEST_ADDOPTS")
+    env = {name: value for name, value in os.environ.items() if name not in unset} | variables
+    for start in ([sys.executable, *_PYTEST[1:]], [str(own)]):
+        result = subprocess.run(
+            [*start, *options], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60
+        )
+        assert result.returncode == expected, (start, result.stdout + result.stderr)

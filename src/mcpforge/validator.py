@@ -156,14 +156,21 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
 
 # What the pytest command does, but only with the pytest of the project's environment. `uv run
 # pytest` takes one from PATH if there is none, and `python -m pytest` a pytest.py in the project.
-# So it is loaded with -I, and the user's PYTHONPATH counts again for the tests themselves.
-_RUN_PYTEST = """\
+# So only the environment is searched for it. After that the path is the command's own again:
+# everything but the empty entry, which `python -c` adds for the current folder.
+_PYTEST = (
+    "python",
+    "-c",
+    """\
 import os, sys
+path = [folder for folder in sys.path if folder]
+own = tuple(os.path.join(prefix, "") for prefix in (sys.prefix, sys.base_prefix))
+sys.path = [folder for folder in path if folder.startswith(own) and folder != os.getcwd()]
 from pytest import console_main
-folders = os.environ.get("PYTHONPATH", "").split(os.pathsep)
-sys.path[:0] = [os.path.abspath(folder) for folder in folders if folder]
+sys.path = path
 sys.exit(console_main())
-"""
+""",
+)
 
 
 async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
@@ -175,8 +182,7 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    options = ["test_server.py", "-v", "--tb=short"]
-    base_cmd = [*UV_RUN, "python", "-I", "-c", _RUN_PYTEST, *options]
+    base_cmd = [*UV_RUN, *_PYTEST, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
