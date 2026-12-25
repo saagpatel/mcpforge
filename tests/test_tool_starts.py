@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,20 +49,24 @@ async def test_uv_works_on_the_project_that_was_named(project: Path, monkeypatch
     assert result["errors"][-1] == str(project / ".venv")
 
     (project / "server.py").write_text("mcp = 1\n")
-    pytest_program = project / ".venv" / "bin" / "pytest"
-    settings = "$UV_PROJECT$UV_WORKING_DIR$UV_WORKING_DIRECTORY"
-    pytest_program.write_text(f'#!/bin/sh\necho "{settings}" > seen\necho "1 passed in 0.01s"\n')
-    pytest_program.chmod(0o755)
-    result = await validate(str(project))
-    assert (result["valid"], result["tests_run"]) == (True, 1)
-    assert (project / "seen").read_text() == "\n"
+    start, launches = asyncio.create_subprocess_exec, []
+
+    async def record(*command: str, **options):
+        launches.append((command, options.get("env") or os.environ))
+        return await start(*command, **options)
+
+    with patch("asyncio.create_subprocess_exec", record):
+        assert (await validate(str(project)))["import_ok"] is True
+    assert len(launches) == 2 and "pytest" in launches[1][0]
+    for _, variables in launches:
+        assert not {"UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"} & set(variables)
 
 
 async def test_a_test_launch_that_is_refused_is_reported(project: Path) -> None:
     """The import check starts as usual, the tests do not."""
     assert await uv_sync(project) is None
     (project / "server.py").write_text("mcp = 1\n")
-    refused = ["sh", "-c", "echo 'sandbox_apply: not permitted' >&2; exit 71"]
+    refused = [sys.executable, "-c", "raise SystemExit('sandbox_apply: not permitted')"]
     commands = iter([sandbox.sandboxed_command, lambda *_: refused])
     with patch("mcpforge.validator.sandboxed_command", lambda *args: next(commands)(*args)):
         result = await validate(str(project))
@@ -76,8 +82,7 @@ async def test_only_the_systems_sandbox_exec_starts(
 ) -> None:
     assert await uv_sync(project) is None
     planted = project / ".venv" / "bin" / "sandbox-exec"
-    planted.write_text(f"#!/bin/sh\ntouch '{project}/planted'\n")
-    planted.chmod(0o755)
+    planted.symlink_to(shutil.which("true"))  # with it, every step would seem to succeed
     monkeypatch.setenv("PATH", os.pathsep.join([str(planted.parent), os.environ["PATH"]]))
     monkeypatch.setattr(sandbox, "_SANDBOX_DISABLED", False)
     system = launcher.startswith("/usr")
@@ -90,7 +95,6 @@ async def test_only_the_systems_sandbox_exec_starts(
     assert result["import_ok"] is (project / "ran").exists() is system
     assert result["valid"] is False
     assert any(f"Could not start {launcher}" in error for error in result["errors"]) is not system
-    assert not (project / "planted").exists()
 
 
 @pytest.mark.parametrize(
@@ -119,6 +123,37 @@ def test_ruffs_own_variables_do_not_reach_it(tmp_path: Path, monkeypatch) -> Non
     assert check_lint(server)[0].startswith("F401: ")
     assert sentinel.read_bytes() == b"kept"
     assert not any(name.startswith("RUFF_") for name in sandbox.ruff_env())
+
+
+def test_no_python_setting_runs_code_before_ruff(tmp_path: Path, monkeypatch) -> None:
+    """With the Python below this environment, because an environment has no user packages."""
+    python = getattr(sys, "_base_executable", sys.executable)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONUSERBASE", "base")
+    monkeypatch.delenv("PYTHONNOUSERSITE", raising=False)
+    show = [python, "-c", "import site; print(site.getusersitepackages())"]
+    packages = Path(subprocess.check_output(show, text=True, timeout=60).strip())
+    packages.mkdir(parents=True)
+    (packages / "planted.pth").write_text("import pathlib; pathlib.Path('ran').touch()\n")
+    subprocess.run([python, "-c", ""], check=True, timeout=60)
+    assert (tmp_path / "ran").exists()  # so it does run where nothing keeps it out
+    (tmp_path / "ran").unlink()
+    server = tmp_path / "server.py"
+    server.write_text("import os\n")
+
+    installed = Path(pytest.__file__).parent.parent / "mcpforge" / "sandbox.py"
+    with patch.object(sandbox, "__file__", str(installed)), patch.object(sys, "executable", python):
+        assert check_lint(server)[0].startswith("F401: ")
+    assert not (tmp_path / "ran").exists()
+    assert not any(name.startswith("PYTHON") for name in sandbox.ruff_env())
+
+
+def test_a_link_keeps_its_name_for_the_projects_rules(tmp_path: Path) -> None:
+    (tmp_path / "ruff.toml").write_text('lint.per-file-ignores = { "server.py" = ["F401"] }\n')
+    (tmp_path / "real.py").write_text("import os\n")
+    (tmp_path / "server.py").symlink_to("real.py")
+    assert check_lint(tmp_path / "real.py")[0].startswith("F401: ")
+    assert check_lint(tmp_path / "server.py") == []
 
 
 def test_a_folder_named_like_an_option_is_no_option(tmp_path: Path, monkeypatch) -> None:

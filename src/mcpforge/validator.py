@@ -45,8 +45,9 @@ def check_lint(file_path: Path) -> list[str]:
     options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
         result = subprocess.run(
-            # An absolute path cannot be read as an option.
-            ruff_command("check", *options, str(file_path.resolve())),
+            # An absolute path cannot be read as an option. A link keeps its own name, which
+            # the project's rules can refer to.
+            ruff_command("check", *options, str(file_path.absolute())),
             env=ruff_env(),
             capture_output=True,
             encoding="utf-8",

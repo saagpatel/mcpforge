@@ -80,16 +80,16 @@ _RUN_RUFF = (
 def ruff_command(*args: str) -> list[str]:
     """Start the ruff installed with mcpforge; use it with ruff_env().
 
-    A ruff.py or sitecustomize.py in the current folder stays out: -P and no PYTHONPATH. The
-    folder mcpforge was imported from is passed on its own, so its ruff module is found
-    without PYTHONPATH. Which ruff program that module then picks is its own choice."""
+    -I: neither the current folder, nor the user's packages, nor a PYTHON* variable can run
+    code first. The folder mcpforge was imported from is passed on its own, so that a ruff
+    installed next to it is found. Which ruff program that module picks is its own choice."""
     own_folder = str(Path(__file__).resolve().parent.parent)
-    return [sys.executable, "-P", "-c", _RUN_RUFF, own_folder, *args]
+    return [sys.executable, "-I", "-c", _RUN_RUFF, own_folder, *args]
 
 
 def ruff_env() -> dict[str, str]:
     """Without ruff's own variables too: RUFF_OUTPUT_FILE would make it overwrite a file."""
-    return {k: v for k, v in os.environ.items() if k != "PYTHONPATH" and not k.startswith("RUFF_")}
+    return {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "RUFF_"))}
 
 
 def is_sandbox_enabled() -> bool:
