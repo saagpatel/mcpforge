@@ -9,7 +9,8 @@ from pathlib import Path
 from jinja2 import BaseLoader
 from jinja2.sandbox import SandboxedEnvironment
 
-from mcpforge.failure import effective_contracts, plan_declares_contracts
+from mcpforge.contracts import default_contract
+from mcpforge.failure import plan_declares_contracts
 from mcpforge.models import ServerPlan
 
 _JINJA_SYNTAX_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}")
@@ -78,11 +79,6 @@ def _validate_rel_path(rel_path: str, output_dir: Path) -> Path:
             raise ValueError(f"Unsafe path rejected (directory traversal): {rel_path!r}")
         if part.startswith(".") and part not in (".", ""):
             raise ValueError(f"Unsafe path rejected (hidden file/directory): {rel_path!r}")
-    return _confined_path(rel_path, output_dir)
-
-
-def _confined_path(rel_path: str, output_dir: Path) -> Path:
-    """Resolve a destination, links included, and require it to stay in output_dir."""
     resolved_output = output_dir.resolve()
     dest = (resolved_output / rel_path).resolve()
     if not dest.is_relative_to(resolved_output):
@@ -99,30 +95,19 @@ def _load_template(name: str) -> str:
     )
 
 
-def _failure_artifacts(plan: ServerPlan) -> dict[str, str]:
-    """Render effective per-tool contracts and the standalone Python runtime."""
+def _write_failure_artifacts(plan: ServerPlan, output_dir: Path) -> None:
+    """Write effective per-tool contracts and the standalone Python runtime."""
+    contracts = {
+        tool.name: (tool.failure_contract or default_contract(tool)).model_dump()
+        for tool in plan.tools
+    }
+    (output_dir / "failure_contracts.json").write_text(
+        json.dumps(contracts, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     runtime_path = importlib.resources.files("mcpforge").joinpath("failure", "runtime_py.py")
-    return {
-        "failure_contracts.json": json.dumps(effective_contracts(plan), indent=2, sort_keys=True)
-        + "\n",
-        "failure_runtime.py": runtime_path.read_text(encoding="utf-8"),
-    }
-
-
-def _write_outputs(outputs: dict[str, str], output_dir: Path) -> Path:
-    """Write rendered files after checking every destination.
-
-    A forced run meets existing files, which may be links. Checking all of them
-    first means a link that leaves output_dir stops the run before any change.
-    """
-    destinations = {
-        _confined_path(rel_path, output_dir): text for rel_path, text in outputs.items()
-    }
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for dest, text in destinations.items():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text, encoding="utf-8")
-    return output_dir
+    (output_dir / "failure_runtime.py").write_text(
+        runtime_path.read_text(encoding="utf-8"), encoding="utf-8"
+    )
 
 
 def write_server(
@@ -145,14 +130,16 @@ def write_server(
         raise FileExistsError(
             f"{output_dir} already exists and is not empty. Use force=True to overwrite."
         )
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     _validate_template_context(plan)
     env = SandboxedEnvironment(loader=BaseLoader(), autoescape=False)
     context = {"plan": plan}
 
-    outputs = {"server.py": server_code, "test_server.py": test_code}
+    (output_dir / "server.py").write_text(server_code, encoding="utf-8")
+    (output_dir / "test_server.py").write_text(test_code, encoding="utf-8")
     if plan_declares_contracts(plan):
-        outputs.update(_failure_artifacts(plan))
+        _write_failure_artifacts(plan, output_dir)
 
     for tmpl_name, out_name in [
         ("pyproject.toml.j2", "pyproject.toml"),
@@ -162,9 +149,10 @@ def write_server(
         ("fastmcp.json.j2", "fastmcp.json"),
     ]:
         template_src = _load_template(tmpl_name)
-        outputs[out_name] = env.from_string(template_src).render(**context)
+        rendered = env.from_string(template_src).render(**context)
+        (output_dir / out_name).write_text(rendered, encoding="utf-8")
 
-    return _write_outputs(outputs, output_dir)
+    return output_dir
 
 
 def write_server_multi(
@@ -184,16 +172,18 @@ def write_server_multi(
         raise FileExistsError(
             f"{output_dir} already exists and is not empty. Use force=True to overwrite."
         )
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Validate generated paths to prevent traversal. Normalized names also let the
-    # files below replace a generated one that was spelled differently.
-    outputs = {
-        str(_validate_rel_path(rel_path, output_dir).relative_to(output_dir)): content
-        for rel_path, content in files.items()
-    }
-    outputs["test_server.py"] = test_code
+    # Write generated files (validate paths to prevent traversal)
+    for rel_path, content in files.items():
+        dest = _validate_rel_path(rel_path, output_dir)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding="utf-8")
+
+    # Write test file
+    (output_dir / "test_server.py").write_text(test_code, encoding="utf-8")
     if plan_declares_contracts(plan):
-        outputs.update(_failure_artifacts(plan))
+        _write_failure_artifacts(plan, output_dir)
 
     # Render standard scaffolding templates
     _validate_template_context(plan)
@@ -207,9 +197,10 @@ def write_server_multi(
         ("fastmcp.json.j2", "fastmcp.json"),
     ]:
         template_src = _load_template(tmpl_name)
-        outputs[out_name] = env.from_string(template_src).render(**context)
+        rendered = env.from_string(template_src).render(**context)
+        (output_dir / out_name).write_text(rendered, encoding="utf-8")
 
-    return _write_outputs(outputs, output_dir)
+    return output_dir
 
 
 def write_server_ts(
@@ -232,12 +223,17 @@ def write_server_ts(
         raise FileExistsError(
             f"{output_dir} already exists and is not empty. Use force=True to overwrite."
         )
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     _validate_template_context(plan)
     env = SandboxedEnvironment(loader=BaseLoader(), autoescape=False)
     context = {"plan": plan}
 
-    outputs = {"src/server.ts": server_code, "src/server.test.ts": test_code}
+    src_dir = output_dir / "src"
+    src_dir.mkdir(exist_ok=True)
+
+    (src_dir / "server.ts").write_text(server_code, encoding="utf-8")
+    (src_dir / "server.test.ts").write_text(test_code, encoding="utf-8")
 
     for tmpl_name, out_name in [
         ("ts/package.json.j2", "package.json"),
@@ -248,6 +244,7 @@ def write_server_ts(
         ("ts/README.md.j2", "README.md"),
     ]:
         template_src = _load_template(tmpl_name)
-        outputs[out_name] = env.from_string(template_src).render(**context)
+        rendered = env.from_string(template_src).render(**context)
+        (output_dir / out_name).write_text(rendered, encoding="utf-8")
 
-    return _write_outputs(outputs, output_dir)
+    return output_dir

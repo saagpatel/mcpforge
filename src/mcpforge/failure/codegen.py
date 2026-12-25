@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 import keyword
 import re
+import shutil
 from pathlib import Path
 from typing import Literal
 
-from mcpforge.failure import effective_contracts
+from mcpforge.contracts import default_contract
 from mcpforge.models import ServerPlan
 
 ServerType = Literal["python-single", "python-multi", "typescript"]
+
+
+def _contracts(plan: ServerPlan) -> dict[str, dict[str, bool]]:
+    return {
+        tool.name: (tool.failure_contract or default_contract(tool)).model_dump()
+        for tool in plan.tools
+    }
 
 
 def _identifier(name: str) -> str:
@@ -30,15 +38,15 @@ def _tool_identifiers(plan: ServerPlan) -> dict[str, str]:
     return identifiers
 
 
-def _runtime_source(name: str) -> str:
+def _runtime_path(name: str) -> Path:
     path = Path(__file__).with_name(name)
     if not path.is_file():
         raise FileNotFoundError(f"failure runtime not found: {path}")
-    return path.read_text(encoding="utf-8")
+    return path
 
 
 def _python_handlers(plan: ServerPlan) -> str:
-    contracts = effective_contracts(plan)
+    contracts = _contracts(plan)
     identifiers = _tool_identifiers(plan)
     contract_json = json.dumps(contracts, sort_keys=True, separators=(",", ":"))
     lines = [
@@ -89,28 +97,28 @@ def _python_handlers(plan: ServerPlan) -> str:
     return "\n".join(lines)
 
 
-def _python_single(plan: ServerPlan) -> dict[str, str]:
-    runtime = _runtime_source("runtime_py.py")
+def _write_python_single(plan: ServerPlan, out: Path) -> None:
+    runtime = _runtime_path("runtime_py.py").read_text(encoding="utf-8")
     source = (
         runtime.rstrip()
         + "\n\nfrom fastmcp import FastMCP\n"
         + _python_handlers(plan)
         + "\nif __name__ == '__main__':\n    mcp.run(transport='streamable-http')\n"
     )
-    return {"server.py": source}
+    (out / "server.py").write_text(source, encoding="utf-8")
 
 
-def _python_multi(plan: ServerPlan) -> dict[str, str]:
-    files = {"failure_runtime.py": _runtime_source("runtime_py.py")}
+def _write_python_multi(plan: ServerPlan, out: Path) -> None:
+    shutil.copyfile(_runtime_path("runtime_py.py"), out / "failure_runtime.py")
     identifiers = _tool_identifiers(plan)
     imports = "\n".join(
         f"from tools.{identifiers[tool.name]} import _tool_{identifiers[tool.name]}"
         for tool in plan.tools
     )
     encoded_contracts = json.dumps(
-        json.dumps(effective_contracts(plan), sort_keys=True, separators=(",", ":"))
+        json.dumps(_contracts(plan), sort_keys=True, separators=(",", ":"))
     )
-    files["server.py"] = (
+    (out / "server.py").write_text(
         '"""Generated failure-aware Python server shell."""\n\n'
         "from fastmcp import FastMCP\n"
         "from failure_runtime import call_upstream\n\n"
@@ -144,29 +152,32 @@ def _python_multi(plan: ServerPlan) -> dict[str, str]:
         )
         + "\n\n"
         "if __name__ == '__main__':\n"
-        "    mcp.run(transport='streamable-http')\n"
+        "    mcp.run(transport='streamable-http')\n",
+        encoding="utf-8",
     )
-    files["tools/__init__.py"] = '"""Generated tool handlers."""\n'
+    tools_dir = out / "tools"
+    tools_dir.mkdir(exist_ok=True)
+    (tools_dir / "__init__.py").write_text('"""Generated tool handlers."""\n', encoding="utf-8")
     for tool in plan.tools:
         ident = f"_tool_{identifiers[tool.name]}"
-        contract = effective_contracts(plan)[tool.name]
+        contract = _contracts(plan)[tool.name]
         encoded_contract = json.dumps(json.dumps(contract, sort_keys=True, separators=(",", ":")))
-        files[f"tools/{identifiers[tool.name]}.py"] = (
+        (tools_dir / f"{identifiers[tool.name]}.py").write_text(
             "from failure_runtime import call_upstream\n\n"
             "import json\n\n"
             f"FAILURE_CONTRACT = json.loads({encoded_contract})\n\n"
             f"async def {ident}(operation, timeout_s=0.05, response_schema=None):\n"
             "    return await call_upstream(\n"
             "        operation, FAILURE_CONTRACT, timeout_s, response_schema\n"
-            "    )\n"
+            "    )\n",
+            encoding="utf-8",
         )
-    return files
 
 
-def _typescript(plan: ServerPlan) -> dict[str, str]:
-    files = {"failureRuntime.ts": _runtime_source("runtime_ts.ts")}
-    contracts = effective_contracts(plan)
-    files["server.ts"] = (
+def _write_typescript(plan: ServerPlan, out: Path) -> None:
+    shutil.copyfile(_runtime_path("runtime_ts.ts"), out / "failureRuntime.ts")
+    contracts = _contracts(plan)
+    (out / "server.ts").write_text(
         "// Generated handler shell; MCP SDK wiring may import these handlers.\n"
         "import { callOperation, callUpstream, type Operation, type Upstream, "
         "type FailureContract, type Outcome, type RuntimeOptions } "
@@ -223,9 +234,11 @@ def _typescript(plan: ServerPlan) -> dict[str, str]:
         )
         + "\n]) as Record<string, (operation: Upstream | Operation, timeoutMs?: number, "
         "responseSchema?: Record<string, unknown>, options?: RuntimeOptions) "
-        "=> Promise<McpToolResult>>;\n"
+        "=> Promise<McpToolResult>>;\n",
+        encoding="utf-8",
     )
-    files["run_fixture.ts"] = """import { readFile } from 'node:fs/promises';
+    (out / "run_fixture.ts").write_text(
+        """import { readFile } from 'node:fs/promises';
 import { TOOL_HANDLERS, FAILURE_CONTRACTS } from './server.ts';
 
 const path = process.argv[2];
@@ -243,43 +256,36 @@ try {
   result = cancellationOutcome;
 }
 process.stdout.write(JSON.stringify(result) + '\\n');
-"""
-    return files
+""",
+        encoding="utf-8",
+    )
 
 
-def _readme(plan: ServerPlan) -> str:
+def _write_readme(plan: ServerPlan, out: Path) -> None:
     from mcpforge.failure.docs import failure_readme_section
 
-    return f"# {plan.name}\n\n" + failure_readme_section().rstrip() + "\n"
+    (out / "README.md").write_text(
+        f"# {plan.name}\n\n" + failure_readme_section().rstrip() + "\n",
+        encoding="utf-8",
+    )
 
 
 def generate_server(plan: ServerPlan, output_dir: str | Path, server_type: ServerType) -> Path:
-    """Emit one deterministic failure-aware server shell and its contract manifest.
-
-    The destination must be new or empty. Everything is rendered before the first
-    file is written, so a plan that cannot be rendered leaves nothing behind.
-    """
-    render = {
-        "python-single": _python_single,
-        "python-multi": _python_multi,
-        "typescript": _typescript,
-    }.get(server_type)
-    if render is None:
+    """Emit one deterministic failure-aware server shell and its contract manifest."""
+    if server_type not in {"python-single", "python-multi", "typescript"}:
         raise ValueError(f"unsupported server type: {server_type}")
-    manifest = effective_contracts(plan)
     _tool_identifiers(plan)
-    files = {
-        "failure_contracts.json": json.dumps(manifest, sort_keys=True, indent=2) + "\n",
-        **render(plan),
-        "README.md": _readme(plan),
-    }
     out = Path(output_dir)
-    if out.exists() and any(out.iterdir()):
-        raise FileExistsError(f"{out} already exists and is not empty")
-    for name, content in files.items():
-        target = out / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Exclusive creation: never replace a file that appeared after the check.
-        with target.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = _contracts(plan)
+    (out / "failure_contracts.json").write_text(
+        json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+    )
+    if server_type == "python-single":
+        _write_python_single(plan, out)
+    elif server_type == "python-multi":
+        _write_python_multi(plan, out)
+    else:
+        _write_typescript(plan, out)
+    _write_readme(plan, out)
     return out

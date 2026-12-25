@@ -78,10 +78,9 @@ def run_fixture(
     """Run one upstream fixture for a generated server type.
 
     Python variants use the exact vendored runtime implementation in-process.
-    TypeScript uses the generated, dependency-free Node fixture runner.
-
-    Each run generates its server into a new folder: inside ``generated_dir``,
-    where it is kept, or in a temporary folder that is removed afterwards.
+    TypeScript uses the generated, dependency-free Node fixture runner. The
+    generated directory is required for TypeScript because that runner is part
+    of the server artifact.
     """
     if server_type not in SERVER_TYPES:
         raise ValueError(f"unsupported server type: {server_type}")
@@ -103,9 +102,7 @@ def run_fixture(
         out = Path(temp_context.name)
     else:
         temp_context = None
-        parent = Path(generated_dir)
-        parent.mkdir(parents=True, exist_ok=True)
-        out = Path(tempfile.mkdtemp(prefix=f"{server_type}-", dir=parent)).resolve()
+        out = Path(generated_dir)
     try:
         generate_server(plan, out, server_type)
         if server_type in {"python-single", "python-multi"}:
