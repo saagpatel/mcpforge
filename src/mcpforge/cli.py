@@ -331,6 +331,7 @@ async def _run_generate(
                     if sync_err:
                         result = ValidationNotRunResult(errors=[sync_err])
                     else:
+                        refuse_links(output_path)  # Installing can run the project's own code.
                         result = await validate_server(output_path, strict=strict)
                 else:
                     result = await validate_server(output_path, skip_execution=True, strict=strict)
@@ -415,6 +416,7 @@ async def _run_generate(
                 if sync_err:
                     result = ValidationNotRunResult(errors=[sync_err])
                 else:
+                    refuse_links(output_path)  # Installing can run the project's own code.
                     result = await validate_server(output_path, strict=strict)
             else:
                 result = await validate_server(output_path, skip_execution=True, strict=strict)
@@ -495,6 +497,7 @@ async def _run_update(
         if sync_err:
             result = ValidationNotRunResult(errors=[sync_err])
         else:
+            refuse_links(output_dir)  # Installing can run the project's own code.
             result = await validate_server(output_dir)
         progress.remove_task(task)
 

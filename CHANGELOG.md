@@ -34,8 +34,9 @@ under 0.4.0, without two unfinished parts (see Removed).
     doesn't cover it. Start the server with one of the two commands above.
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
   is a link, also a hard link. They used to read and write through it, which could reach a
-  file outside the project. This finds links that are there when mcpforge looks. It does not
-  protect against another program that changes the project folder at the same time.
+  file outside the project. mcpforge looks before and after the model's answer, and `generate`
+  and `update` look again after installing the dependencies. This does not protect against
+  another program that changes the project folder at the same time.
 - Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
   variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
   They could load code from the current folder or make lint overwrite a file. Ruff no
