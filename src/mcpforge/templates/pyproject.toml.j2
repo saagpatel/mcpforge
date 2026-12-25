@@ -4,8 +4,8 @@ version = "{{ plan.version }}"
 description = "{{ plan.description }}"
 requires-python = ">=3.12"
 dependencies = [
-    "fastmcp>=3.4.10,<4",
-    "mcp>=1.30.0",
+    "fastmcp>=4.2.11,<5",
+    "mcp>=2.3.0,<3",
 {% for pkg in plan.external_packages %}
     "{{ pkg }}",
 {% endfor %}

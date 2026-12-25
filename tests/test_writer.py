@@ -137,8 +137,8 @@ class TestWriteServer:
         out = tmp_path / "output"
         write_server(plan, "s", "t", out)
         content = (out / "pyproject.toml").read_text()
-        assert "fastmcp>=3.4.10,<4" in content
-        assert "mcp>=1.30.0" in content
+        assert "fastmcp>=4.2.11,<5" in content
+        assert "mcp>=2.3.0,<3" in content
 
     def test_pyproject_toml_testpaths_is_dot(self, tmp_path):
         plan = _sample_plan()
@@ -232,7 +232,7 @@ class TestWriteServer:
         config = json.loads((out / "fastmcp.json").read_text())
         assert config["source"]["entrypoint"] == "mcp"
         assert "httpx" in config["environment"]["dependencies"]
-        assert "mcp>=1.30.0" in config["environment"]["dependencies"]
+        assert "mcp>=2.3.0,<3" in config["environment"]["dependencies"]
         assert config["deployment"]["profiles"]["local_http"]["url"] == "http://127.0.0.1:8000/mcp"
         assert config["deployment"]["profiles"]["production_http"]["requires_auth"] is False
         assert "env" not in config["deployment"]

@@ -6,7 +6,7 @@ from importlib.resources import files
 
 from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
-from mcp import McpError, types
+from mcp import MCPError, types
 
 from ._vendor.contracts import FailureContract, ToolOutcome, resolve_outcome
 from ._vendor.pagination import CursorCodec, InvalidCursorError, PaginationError
@@ -22,14 +22,14 @@ RESOURCE_CODEC = CursorCodec(secrets.token_bytes(32))
 SOURCE = MutatingUpstream(DATASET["items"], DATASET["mutations"])
 
 
-def invalid_params(exc: InvalidCursorError) -> McpError:
-    return McpError(types.ErrorData(**exc.to_jsonrpc_error()))
+def invalid_params(exc: InvalidCursorError) -> MCPError:
+    return MCPError(**exc.to_jsonrpc_error())
 
 
 class RecordServer(FastMCP):
-    async def _list_resources_mcp(self, request: types.ListResourcesRequest):
+    async def _on_list_resources(self, ctx, params: types.PaginatedRequestParams | None):
         """Use native list pagination, authenticating its cursor with our codec."""
-        cursor = request.params.cursor if request.params else None
+        cursor = params.cursor if params else None
         native = None
         if cursor is not None:
             try:
@@ -45,13 +45,12 @@ class RecordServer(FastMCP):
                 native = state["cursor"]
             except InvalidCursorError as exc:
                 raise invalid_params(exc) from exc
-        native_request = types.ListResourcesRequest(
-            method="resources/list", params=types.PaginatedRequestParams(cursor=native)
+        result = await super()._on_list_resources(
+            ctx, types.PaginatedRequestParams(cursor=native)
         )
-        result = await super()._list_resources_mcp(native_request)
-        if result.nextCursor is not None:
-            result.nextCursor = RESOURCE_CODEC.encode(
-                {"method": "resources/list", "pattern": PATTERN, "cursor": result.nextCursor}
+        if result.next_cursor is not None:
+            result.next_cursor = RESOURCE_CODEC.encode(
+                {"method": "resources/list", "pattern": PATTERN, "cursor": result.next_cursor}
             )
         return result
 
@@ -81,23 +80,23 @@ def list_records(cursor: str | None = None) -> ToolResult:
     return page_result(envelope)
 
 
-# Validate cursors outside the SDK wrapper so invalid client params retain
+# Validate cursors outside the tool wrapper so invalid client params retain
 # JSON-RPC -32602 instead of becoming ordinary tool execution failures.
-_call_tool = mcp._mcp_server.request_handlers[types.CallToolRequest]
+_call_tool = mcp._mcp_server.get_request_handler("tools/call")
 
 
-async def checked_call_tool(request: types.CallToolRequest):
-    if request.params.name == "list_records":
-        cursor = (request.params.arguments or {}).get("cursor")
+async def checked_call_tool(ctx, params: types.CallToolRequestParams):
+    if params.name == "list_records":
+        cursor = (params.arguments or {}).get("cursor")
         if cursor is not None:
             try:
                 SOURCE.adapter(PATTERN, PAGE_SIZE, codec=TOOL_CODEC, resume_cursor=cursor)
             except InvalidCursorError as exc:
                 raise invalid_params(exc) from exc
-    return await _call_tool(request)
+    return await _call_tool.handler(ctx, params)
 
 
-mcp._mcp_server.request_handlers[types.CallToolRequest] = checked_call_tool
+mcp._mcp_server.add_request_handler("tools/call", _call_tool.params_type, checked_call_tool)
 
 
 def register_record(item):

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "A read-only MCP server for querying and exploring a local SQLite analytics database with safe SELECT execution and schema inspection."
 requires-python = ">=3.12"
 dependencies = [
-    "fastmcp>=3.4.10,<4",
+    "fastmcp>=4.2.11,<5",
 
     "aiosqlite",
 
