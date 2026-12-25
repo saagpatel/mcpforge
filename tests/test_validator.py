@@ -521,7 +521,7 @@ mcp = FastMCP("Test")
 async def create_todo():
     pass
 
-@mcp.tool
+@mcp.tool(annotations={"readOnlyHint": True})
 async def list_todos():
     pass
 """

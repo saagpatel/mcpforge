@@ -284,12 +284,28 @@ def test_apply_generation_profiles_adds_env_and_metadata() -> None:
     assert "RATE_LIMIT_RPS" in updated.env_vars
 
 
-def test_inspect_safeforge_tool():
-    assert inspect_server(Path("src/mcpforge/safeforge_assets"))["tools"] == {
-        "names": ["echo"],
-        "count": 1,
-        "unsure": [],
+def test_inspect_annotated_async_tool(tmp_path):
+    (tmp_path / "server.py").write_text(
+        """from fastmcp import FastMCP
+
+mcp = FastMCP("Echo")
+
+
+@mcp.tool(
+    annotations={
+        "readOnlyHint": True,
+        "openWorldHint": False,
     }
+)
+async def echo(message: str) -> dict:
+    return {"echo": message}
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
+"""
+    )
+    assert inspect_server(tmp_path)["tools"] == {"names": ["echo"], "count": 1, "unsure": []}
 
 
 @pytest.mark.parametrize(

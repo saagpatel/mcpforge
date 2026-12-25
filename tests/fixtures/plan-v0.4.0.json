@@ -61,14 +61,22 @@
       "auth_location": null,
       "auth_parameter_name": null,
       "retry_safe": false,
-      "permissions": [],
-      "auth_scopes": [],
-      "data_zones": [],
-      "egress_destinations": [],
-      "read_only_hint": null,
-      "destructive_hint": null,
-      "idempotent_hint": null,
-      "open_world_hint": null,
+      "permissions": [
+        "items:write"
+      ],
+      "auth_scopes": [
+        "items"
+      ],
+      "data_zones": [
+        "eu"
+      ],
+      "egress_destinations": [
+        "example.com"
+      ],
+      "read_only_hint": false,
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
       "failure_contract": {
         "retryable": false,
         "partial_result_allowed": false
