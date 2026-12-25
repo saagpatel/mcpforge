@@ -251,8 +251,10 @@ The current package version is 0.4.1, and its name on PyPI is `fastmcp-builder`.
 
 ### Known risks
 
-- Generated code runs during ordinary validation. macOS uses `sandbox-exec` when available; non-macOS validation runs without that sandbox. Review generated code before use.
+- Generated code runs during ordinary validation. When sandboxing is enabled, which is the default on macOS, it uses `sandbox-exec` and stops if that cannot start. With `MCPFORGE_NO_SANDBOX=1`, macOS runs the code directly, without any sandbox. Other systems have none. Review generated code before use.
 - Installing dependencies is never sandboxed and can run the project's own code. `mcpforge validate` and `update` run `uv sync`, and TypeScript validation runs `npm install`. Review a project that isn't yours first. The MCP server's `validate` tool doesn't install Python dependencies.
+- mcpforge looks up `uv`, `node` and `npm` through your `PATH` and trusts it, version managers included.
+- TypeScript validation runs `tsc` and Vitest outside the sandbox.
 - `generate --force` and `demo --force` overwrite files in the target folder. If one of them is a link, they can write to the file it leads to. Use `--force` only in a folder whose contents you know.
 - Validation runs the `pytest` command from the project's environment and goes by its exit status. The project's pytest settings, your `PYTEST_ADDOPTS` and your `PYTHONPATH` count as they do for that command; a `PYTHONPATH` that names another pytest makes the command use that one. Skipped tests, and tests that these settings leave out, can go unnoticed. Check `tests_run`: 0 means that pytest's summary named no passed or failed test, even if `valid` is true. For TypeScript, `tests_run` includes skipped tests.
 - Python `--no-execute` performs static syntax, security, and lint checks only; imports and generated tests do not run. Static results are not proof of runtime behavior.
