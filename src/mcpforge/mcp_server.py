@@ -45,7 +45,9 @@ os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
 from fastmcp import FastMCP  # noqa: E402
 from fastmcp.exceptions import ToolError  # noqa: E402
 
-# Programs started from here, such as a generated server's tests, keep reading their own.
+# Programs started from here, such as a generated server's tests, keep reading their own. If
+# the variable was set but empty, os.devnull stays: Windows can't hand on an empty variable,
+# and without one they would read the project's .env after all.
 if _chosen_env_file is None:
     del os.environ["FASTMCP_ENV_FILE"]
 

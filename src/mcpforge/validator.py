@@ -15,7 +15,14 @@ import subprocess
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
-from mcpforge.sandbox import RUFF_MISSING, UV_RUN, ruff_command, ruff_env, sandboxed_command
+from mcpforge.sandbox import (
+    RUFF_MISSING,
+    UV_RUN,
+    ruff_command,
+    ruff_env,
+    ruff_is_missing,
+    sandboxed_command,
+)
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -59,7 +66,7 @@ def check_lint(file_path: Path) -> list[str]:
         return [RUFF_MISSING]
     if result.returncode == 0:
         return []
-    if "No module named ruff" in result.stderr:
+    if ruff_is_missing(result.stderr):
         return [RUFF_MISSING]
     try:
         violations = json.loads(result.stdout)
