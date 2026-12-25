@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tests fail before any of them has a result, their output is one of the errors.
 - `validate` answers at once for a folder without a server, and for one where `server.py`
   or `src/server.ts` is not a regular file. A pipe of that name could make it wait forever.
+- Messages with square brackets are printed as they are. They could end `validate` with
+  an error of its own.
 
 ## [0.4.0] - 2026-12-24
 
