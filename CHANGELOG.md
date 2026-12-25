@@ -35,7 +35,10 @@ under 0.4.0, without two unfinished parts (see Removed).
 - `update` and self-heal stop if `server.py`, `test_server.py` or one of their `.bak` files
   is a link, also a hard link. They used to read and write through it, which could reach a
   file outside the project. This finds links that are there when mcpforge looks. It does not
-  protect against another program that changes the project folder at the same time.
+  protect against another program that changes the project folder at the same time, or against
+  the project's own code while its dependencies are installed: `uv sync` is not sandboxed and
+  can already reach every file you can. Review a project that isn't yours first.
+  `generate --force` and `demo --force` still write through links, as in 0.3.4.
 - Lint and `doctor` start `ruff` in Python's isolated mode and with a short list of
   variables, such as `PATH` and `HOME`. `RUFF_*` and `PYTHON*` settings don't count there.
   They could load code from the current folder or make lint overwrite a file. Ruff no
