@@ -39,7 +39,9 @@ def refuse_links(
     """Stop if a file that mcpforge is about to use, or a folder on the way to it, is a link.
 
     A link, also a hard link, can lead to a file outside the project. The project folder
-    itself may be one. The default names are the files of `update` and self-heal.
+    itself may be one. The default names are the files of `update` and self-heal. This finds
+    links that are there; it does not protect against a program that changes the folder at the
+    same time.
     """
     for name in names:
         path = project

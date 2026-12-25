@@ -20,6 +20,7 @@ def _put(kind: str, path: Path, outside: Path) -> None:
     PLACES[kind](path, outside)
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
 def test_a_pipe_is_refused_without_opening_it(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "test_server.py")
     with patch("builtins.open", side_effect=OSError), patch("os.open", side_effect=OSError):
