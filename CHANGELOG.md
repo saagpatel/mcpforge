@@ -17,12 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the current folder. Ruff no longer writes a cache.
 - Quotes in a project's folder name can't add rules to the macOS sandbox.
 
+### Changed
+
+- Python validation chooses one environment and runs the import check and the tests with
+  its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
+  reported; a `pytest` from elsewhere on `PATH` could run before. The result names the
+  environment.
+
 ### Fixed
 
 - The MCP server's `validate` tool finds the environment of a uv workspace member and one
   set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
-- Python validation checks the folder you name with its own environment, also when a uv
-  setting such as `UV_PROJECT`, `UV_WORKING_DIR` or `UV_ISOLATED` says otherwise.
+- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 
 ## [0.4.0] - 2026-12-24

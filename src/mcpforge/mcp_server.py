@@ -25,7 +25,7 @@ from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
-from mcpforge.validator import project_environment, uv_sync, validate_server
+from mcpforge.validator import uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
     resolve_default_output_dir,
@@ -277,19 +277,8 @@ async def validate(server_path: str) -> dict:
     if (out_dir / "src" / "server.ts").exists() and not (out_dir / "server.py").exists():
         result = await validate_server_ts(out_dir)
     else:
-        # Installing runs the project's build code outside the sandbox, so not from here.
-        reason = (
-            "The project's dependencies are not installed. Installing can run code from "
-            "the project: review it, run `uv sync` in its folder, then validate again."
-        )
-        try:
-            installed = project_environment(out_dir) is not None
-        except ValueError as exc:
-            installed, reason = False, str(exc)
-        if installed:
-            result = await validate_server(out_dir)
-        else:
-            result = ValidationNotRunResult(errors=[reason])
+        # No install: that runs the project's build code outside the sandbox.
+        result = await validate_server(out_dir)
     response = {
         "valid": _validation_passed(result),
         "structurally_valid": result.is_valid,
@@ -299,9 +288,11 @@ async def validate(server_path: str) -> dict:
         "lint_errors": result.lint_errors,
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
+        "errors": result.errors,
+        "environment": result.environment,
     }
     if isinstance(result, ValidationNotRunResult):
-        response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
+        response.update(validation_mode="not_run", tests_status="not_run")
     return response
 
 

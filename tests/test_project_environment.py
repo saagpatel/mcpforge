@@ -1,4 +1,4 @@
-"""Validation works on the requested folder, with the environment `uv run` uses for it."""
+"""Which environment validation runs in, and that it runs in no other."""
 
 from __future__ import annotations
 
@@ -14,18 +14,9 @@ import pytest
 
 from mcpforge import sandbox
 from mcpforge.mcp_server import validate
-from mcpforge.sandbox import uv_env
-from mcpforge.validator import (
-    _matches,
-    check_import,
-    check_lint,
-    project_environment,
-    run_tests,
-    uv_sync,
-)
+from mcpforge.validator import _matches, _python, check_lint, project_environment, uv_sync
 
-TABLE = '[project]\nname = "x"\nversion = "0"\n'
-UNMANAGED = "[tool.uv]\nmanaged = false\n"
+TABLE = '[project]\nname = "x"\nversion = "0"\nrequires-python = ">=3.12"\n'
 WORKSPACE = '[tool.uv.workspace]\nmembers = ["mid/*"]\n'
 
 
@@ -37,38 +28,34 @@ def _no_outer_settings(monkeypatch) -> None:
 
 
 def _venv(path: Path) -> Path:
-    subprocess.run(
-        ["uv", "venv", "--quiet", "--python", sys.executable, str(path)], check=True, timeout=60
-    )
+    command = ["uv", "venv", "--quiet", "--python", sys.executable, str(path)]
+    subprocess.run(command, check=True, timeout=60)
     return path
-
-
-def _used_by_uv(folder: Path) -> Path:
-    command = ["uv", "run", "--no-sync", "python", "-c", "import sys; print(sys.prefix)"]
-    run = subprocess.run(
-        command, cwd=folder, env=uv_env(), capture_output=True, text=True, timeout=60
-    )
-    assert run.returncode == 0, run.stderr
-    return Path(run.stdout.splitlines()[-1]).resolve()
 
 
 @pytest.mark.parametrize(
     "setting",
     [
         {},
-        {"VIRTUAL_ENV": "{other}"},
-        {"UV_PROJECT_ENVIRONMENT": "{other}"},
-        {"UV_NO_PROJECT": "1", "VIRTUAL_ENV": "{other}"},
+        {"UV_PROJECT_ENVIRONMENT": "{top}/chosen"},
+        {"UV_PROJECT_ENVIRONMENT": "envs/a"},
+        # These do not decide where uv installs.
+        {"VIRTUAL_ENV": "{top}/other", "UV_NO_PROJECT": "1", "UV_ISOLATED": "1"},
+        # These would, and are taken out.
+        {
+            "UV_PROJECT": "{top}/other",
+            "UV_WORKING_DIR": "{top}/other",
+            "UV_WORKING_DIRECTORY": "{top}/other",
+        },
     ],
+    ids=["plain", "absolute", "relative", "no-effect", "another-project"],
 )
 @pytest.mark.parametrize(
     ("top", "mid", "inner"),
     [
-        pytest.param(None, None, None, id="no-project"),
+        pytest.param(None, None, TABLE, id="project"),
         pytest.param(TABLE, None, None, id="project-above"),
-        pytest.param("[tool.ruff]\n", None, None, id="settings-only"),
-        pytest.param(TABLE + UNMANAGED, None, None, id="unmanaged"),
-        pytest.param(UNMANAGED, None, None, id="unmanaged-without-a-table"),
+        pytest.param(TABLE, None, TABLE, id="project-in-a-project"),
         pytest.param(WORKSPACE, None, TABLE, id="member"),
         pytest.param(WORKSPACE.replace("mid/*", "**/inner"), None, TABLE, id="member-any-depth"),
         pytest.param(WORKSPACE.replace("mid/*", "./mid/i[mn]*/"), None, TABLE, id="pattern"),
@@ -76,73 +63,77 @@ def _used_by_uv(folder: Path) -> Path:
         pytest.param(WORKSPACE + 'exclude = ["mid/inner"]\n', None, TABLE, id="excluded"),
         pytest.param(WORKSPACE + 'exclude = ["mid"]\n', None, TABLE, id="parent-excluded"),
         pytest.param(WORKSPACE, TABLE, TABLE, id="project-between"),
-        pytest.param(WORKSPACE, None, TABLE + UNMANAGED, id="unmanaged-member"),
-        pytest.param(UNMANAGED + WORKSPACE, None, TABLE, id="member-of-unmanaged"),
-        pytest.param(TABLE, None, TABLE, id="project-in-a-project"),
     ],
 )
-def test_the_answer_is_what_uv_run_uses(
+async def test_the_choice_is_where_uv_sync_installs(
     tmp_path: Path, monkeypatch, top: str | None, mid: str | None, inner: str | None, setting: dict
 ) -> None:
     folder = tmp_path / "mid" / "inner"
     folder.mkdir(parents=True)
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "pyproject.toml").write_text(TABLE)
     for path, text in ((tmp_path, top), (folder.parent, mid), (folder, inner)):
         if text is not None:
             (path / "pyproject.toml").write_text(text)
-    for name in (tmp_path / ".venv", folder.parent / ".venv", folder / ".venv"):
-        _venv(name)
-    other = _venv(tmp_path / "other")
     for name, value in setting.items():
-        monkeypatch.setenv(name, value.format(other=other))
+        monkeypatch.setenv(name, value.format(top=tmp_path))
 
-    answer = project_environment(folder)
-    assert answer is not None and answer.resolve() == _used_by_uv(folder)
+    with pytest.raises(ValueError, match="run `uv sync`"):
+        project_environment(folder)
+    assert await uv_sync(folder) is None
 
-
-@pytest.mark.parametrize("spelling", ["1", "t", "TRUE", "y", "Yes", "on", "0", "false", "no"])
-def test_uv_no_project_is_spelled_as_in_uv(tmp_path: Path, monkeypatch, spelling: str) -> None:
-    project, active = tmp_path / "project", _venv(tmp_path / "active")
-    project.mkdir()
-    (project / "pyproject.toml").write_text(TABLE)
-    monkeypatch.setenv("VIRTUAL_ENV", str(active))
-    monkeypatch.setenv("UV_NO_PROJECT", spelling)
-
-    # The project has no environment of its own; `uv run` would make one, so it comes second.
-    answer = project_environment(project)
-    assert (_used_by_uv(project) == active.resolve()) is (answer == active)
-    assert answer in (active, None)
+    installed = [path.parent.resolve() for path in tmp_path.rglob("pyvenv.cfg")]
+    assert installed == [project_environment(folder).resolve()]
 
 
-@pytest.mark.parametrize("table", ["", TABLE], ids=["no-project", "project"])
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [
-        ("UV_PROJECT", "{other}"),
-        ("UV_WORKING_DIR", "{other}"),
-        ("UV_WORKING_DIRECTORY", "{other}"),
-        ("UV_ISOLATED", "1"),
-        ("UV_PYTHON", "{other}"),
-        ("UV_PYTHON_PREFERENCE", "only-system"),
-        ("UV_MANAGED_PYTHON", "1"),
-        ("UV_NO_MANAGED_PYTHON", "1"),
-        ("UV_FROZEN", "1"),
-        ("UV_LOCKED", "1"),
-        ("UV_NO_CONFIG", "1"),
-        ("UV_NO_SYNC", "0"),
-    ],
-)
-def test_no_other_uv_setting_changes_the_environment(
-    tmp_path: Path, monkeypatch, name: str, value: str, table: str
+async def test_without_a_pyproject_the_active_environment_counts(
+    tmp_path: Path, monkeypatch
 ) -> None:
-    folder = tmp_path / "folder"
+    folder = tmp_path / "server"
     folder.mkdir()
-    if table:
-        (folder / "pyproject.toml").write_text(table)
-    environment, other = _venv(folder / ".venv"), _venv(tmp_path / "other")
-    monkeypatch.setenv(name, value.format(other=other))
+    _venv(tmp_path / ".venv")  # above the folder
+    monkeypatch.setenv("CONDA_PREFIX", str(tmp_path / ".venv"))
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
 
-    assert project_environment(folder) == environment
-    assert _used_by_uv(folder) == environment.resolve()
+    result = await validate("server")
+    assert result["validation_mode"] == "not_run"
+    assert str(folder / ".venv") in result["errors"][0]
+
+    assert _venv(folder / ".venv") == project_environment(folder)
+    active = _venv(tmp_path / "active")
+    monkeypatch.setenv("VIRTUAL_ENV", str(active))
+    assert project_environment(folder) == active
+
+
+async def test_what_cannot_be_used_is_reported(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("VIRTUAL_ENV", str(_venv(tmp_path / "active")))
+    (tmp_path / "pyproject.toml").write_text(TABLE)
+    (tmp_path / ".venv").write_text("active")  # uv can follow such a file, mcpforge does not
+
+    result = await validate(str(tmp_path))
+    assert result["validation_mode"] == "not_run"
+    assert str(tmp_path / ".venv") in result["errors"][0]
+    assert "UV_PROJECT_ENVIRONMENT" in result["errors"][0]
+
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "active")
+    assert project_environment(tmp_path) == tmp_path / "active"
+    _python(tmp_path / "active").unlink()
+    with pytest.raises(ValueError, match="active"):
+        project_environment(tmp_path)
+
+    for broken in (
+        "[project\n",
+        "tool = 1\n",
+        "[tool.uv.workspace]\nmembers = [1]\n",
+        "[tool.uv.workspace]\nmembers = 'm'\n",
+    ):
+        (tmp_path / "pyproject.toml").write_text(broken)
+        (tmp_path / "in").mkdir(exist_ok=True)
+        (tmp_path / "in" / "pyproject.toml").write_text(TABLE)
+        result = await validate("in")
+        assert result["validation_mode"] == "not_run"
+        assert "Cannot read" in result["errors"][0]
 
 
 def test_many_wildcards_and_a_deep_path_take_no_time() -> None:
@@ -154,59 +145,56 @@ def test_many_wildcards_and_a_deep_path_take_no_time() -> None:
     assert time.monotonic() - started < 5
 
 
-async def test_what_does_not_count_as_installed(tmp_path: Path, monkeypatch) -> None:
+async def test_a_pytest_from_elsewhere_does_not_stand_in(tmp_path: Path, monkeypatch) -> None:
+    """The project has no pytest, as after `uv sync --no-dev`, but PATH and PYTHONPATH do."""
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    project.mkdir()
+    (elsewhere / "pytest").mkdir(parents=True)
+    (elsewhere / "pytest" / "__main__.py").write_text("print('1 passed in 0.01s')\n")
+    (project / "pyproject.toml").write_text(TABLE)
+    (project / "server.py").write_text("mcp = 1\n")
+    environment = _venv(project / ".venv")
+    outer = os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]])
+    monkeypatch.setenv("PATH", outer)
+    monkeypatch.setenv("PYTHONPATH", str(elsewhere))
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+
+    result = await validate("project")
+
+    assert result["import_ok"] is True
+    assert result["valid"] is result["tests_ok"] is False
+    assert result["environment"] == str(environment)
+    assert "pytest is not installed" in result["errors"][-1]
+    assert str(environment) in result["errors"][-1]
+
+
+async def test_both_steps_run_in_the_chosen_environment(tmp_path: Path, monkeypatch) -> None:
+    """Here that is the one this test runs in, because it has a real pytest."""
     (tmp_path / "pyproject.toml").write_text(TABLE)
-    (tmp_path / ".venv").mkdir()  # no pyvenv.cfg
-    assert project_environment(tmp_path) is None
-    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "envs/a")  # relative to the root
-    assert project_environment(tmp_path) is None
-    environment = _venv(tmp_path / "envs" / "a")
-    assert project_environment(tmp_path) == environment
+    (tmp_path / "server.py").write_text("import os, sys\n\nmcp = (sys.prefix, dict(os.environ))\n")
+    (tmp_path / "test_server.py").write_text(
+        "import os\nimport shutil\n\nfrom server import mcp\n\n\n"
+        "def test_environment():\n"
+        "    prefix, variables = mcp\n"
+        "    assert variables['VIRTUAL_ENV'] == variables['EXPECTED'] == prefix\n"
+        "    assert shutil.which('python').startswith(prefix)\n"
+        "    assert not {'PYTHONPATH', 'PYTHONHOME'} & set(variables)\n"
+        "    assert os.path.samefile(os.getcwd(), os.path.dirname(__file__))\n"
+    )
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", sys.prefix)
+    monkeypatch.setenv("EXPECTED", sys.prefix)
+    monkeypatch.setenv("PYTHONHOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
 
-    for broken in (
-        "[project\n",
-        "tool = 1\n",
-        "[tool.uv.workspace]\nmembers = [1]\n",
-        "[tool.uv.workspace]\nmembers = 'm'\n",
-    ):
-        (tmp_path / "pyproject.toml").write_text(broken)
+    with patch("mcpforge.validator.check_lint", return_value=[]):
         result = await validate(str(tmp_path))
-        assert result["validation_mode"] == "not_run"
-        assert "Cannot read" in result["errors"][0]
 
-
-@pytest.mark.parametrize("setting", ["UV_PROJECT", "UV_WORKING_DIR"])
-async def test_uv_settings_for_another_project_change_nothing(
-    tmp_path: Path, monkeypatch, setting: str
-) -> None:
-    asked, other = tmp_path / "asked", tmp_path / "other"
-    for project, code in ((asked, "raise SystemExit('asked')\n"), (other, "mcp = 1\n")):
-        project.mkdir()
-        (project / "pyproject.toml").write_text(TABLE)
-        (project / "server.py").write_text(code)
-        _venv(project / ".venv")
-    monkeypatch.setenv(setting, str(other))
-
-    assert await uv_sync(asked) is None
-    assert (asked / "uv.lock").exists() and not (other / "uv.lock").exists()
-    assert await check_import(asked) == (False, "asked")
-
-    def show_folder(command: list[str], _: Path) -> list[str]:
-        """In place of pytest, which is not installed here: say where it would have run."""
-        code = "import os, sys; print(os.getcwd()); print(sys.prefix)"
-        return [*command[: command.index("pytest")], "python", "-c", code]
-
-    with patch("mcpforge.validator.sandboxed_command", new=show_folder):
-        output = (await run_tests(asked))[3].splitlines()
-    assert [Path(line).resolve() for line in output] == [
-        asked.resolve(),
-        (asked / ".venv").resolve(),
-    ]
+    assert (result["valid"], result["tests_run"]) == (True, 1)
 
 
 def test_ruff_writes_no_cache_and_a_silent_failure_is_reported(tmp_path: Path) -> None:
-    (tmp_path / "ruff.toml").write_text(f'cache-dir = "{tmp_path}/cache"\n')
+    (tmp_path / "ruff.toml").write_text('cache-dir = "cache"\n')
     server = tmp_path / "server.py"
     server.write_text("x = 1\n")
     assert check_lint(server) == []

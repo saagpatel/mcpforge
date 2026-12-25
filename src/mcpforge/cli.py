@@ -86,6 +86,7 @@ def _validation_result_dict(result: ValidationResult) -> dict[str, Any]:
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
         "errors": result.errors,
+        "environment": result.environment,
         **(
             {"validation_mode": result.validation_mode, "tests_status": "not_run"}
             if isinstance(result, ValidationNotRunResult)
@@ -586,6 +587,8 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
         else f"{result.tests_run} run, {result.tests_failed} failed",
     )
     console.print(table)
+    if result.environment:
+        console.print(f"Environment: {result.environment}", markup=False, soft_wrap=True)
 
     if result.errors:
         for err in result.errors:

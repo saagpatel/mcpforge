@@ -139,8 +139,6 @@ class TestMcpServerTools:
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
         (tmp_path / "server.py").write_text("code")
-        (tmp_path / ".venv").mkdir()
-        (tmp_path / ".venv" / "pyvenv.cfg").touch()
         with (
             patch(
                 "mcpforge.mcp_server.validate_server",
@@ -161,9 +159,8 @@ class TestMcpServerTools:
         from mcpforge.mcp_server import validate
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
-        # Without a pyproject.toml uv uses an active environment, such as this test run's.
-        monkeypatch.delenv("VIRTUAL_ENV", raising=False)
         monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0"\n')
         (tmp_path / "server.py").write_text("code")
         with (
             patch("asyncio.create_subprocess_exec", new=AsyncMock()) as start,

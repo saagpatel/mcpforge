@@ -222,6 +222,7 @@ class ValidationResult(BaseModel):
     tests_failed: int = 0
     test_output: str = ""
     errors: list[str] = Field(default_factory=list)
+    environment: str = ""  # where a Python server's import check and tests ran
 
     @property
     def is_valid(self) -> bool:
