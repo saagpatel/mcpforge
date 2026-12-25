@@ -33,11 +33,56 @@ result: a failure there shows in `status`, not in `isError`.
 Only Python servers have this. Generated TypeScript servers don't, and there is no
 TypeScript version of the runtime.
 
-Python operation calls await iterator shutdown in the operation's own task and
-context. When a timeout or cancellation lands while a stream step is in flight,
-that step gets `CLEANUP_GRACE_S` (1 s) to settle
-before it is cancelled, so a generator already running its own finalizer is not
-interrupted. A step that is still running after the grace is cancelled.
+## What a call promises
+
+`call_operation` runs the operation in the caller's own task, inside an anyio cancel scope
+with a deadline. It adds the outcome envelope and these rules:
+
+- **Deadline.** It covers the operation up to its last item. A value, an item, the end
+  of a stream or an error that arrives at or after the deadline is a `timeout`, also when
+  the operation held the event loop. No item is requested after the deadline. A stream
+  whose items are always ready lets the event loop run about every 10 ms.
+- **Kinds.** `json.JSONDecodeError`, `UnicodeDecodeError` and a value that doesn't match
+  the schema are `malformed`. `TimeoutError` is `timeout`. Every other `Exception` is
+  `upstream_error`, including a client library's own timeout class such as
+  `httpx.TimeoutException`.
+- **First failure.** The runtime closes a stream with `aclose()` after its last item, and
+  the deadline no longer runs then. An error while closing decides the outcome only if
+  nothing failed before.
+- **Cancellation.** An `Exception` of the operation becomes an outcome. A `CancelledError`
+  is passed on, never turned into an outcome, and so is everything else outside
+  `Exception`, such as `GeneratorExit`, unless the client or the deadline cuts off the
+  closing of the stream after it. When a client cancels a request, the call ends
+  with that cancellation, whatever the operation does with it.
+
+What it does not promise:
+
+- **Cleanup that waits can be cut off,** by a client that cancels and by the deadline. Both
+  cancel again at every `await`, not only once. So a generator's own `finally`, and
+  `aclose()` after an interrupted step, stop at their first real wait. Put cleanup that has
+  to finish, such as a rollback or an unlock, into a shield:
+
+  ```python
+  from anyio import CancelScope
+
+  finally:
+      with CancelScope(shield=True):
+          await connection.rollback()
+  ```
+
+  anyio is installed with every generated server, because `mcp` needs it. Import it this
+  way: the check of generated code asks for a review of every other import from anyio.
+- **Cleanup has no time limit.** The call returns when the operation has ended and its
+  stream is closed. Cleanup that hangs holds the call; behind a shield not even the client
+  can end it. For a limit, use `move_on_after(5, shield=True)` from anyio.
+- **A generator's own `finally` is part of its step.** An error it raises replaces the
+  generator's earlier error.
+- **Blocking code can't be interrupted.** Neither can an operation that ignores
+  cancellation.
+- **A plain asyncio cancellation can get lost** if the operation swallows it or raises an
+  ordinary error instead, as in any asyncio code. MCP requests are not affected.
+- **A synchronous generator is not a stream.** It counts as one value.
+- **Context variables are not isolated.** What the operation sets stays set in the caller.
 
 The examples below are generated from the packaged synthetic upstream fixtures
 and the Python runtime. Regenerate them with

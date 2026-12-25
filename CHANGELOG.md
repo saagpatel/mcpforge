@@ -12,6 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The TypeScript version of the failure runtime. No generated server ever used it, only
   `mcpforge contracts fixtures`, which now runs the two Python server types and no longer
   needs Node.js.
+- The separate cleanup time of `failure_runtime.py` (`CLEANUP_GRACE_S`). A call now ends
+  when the operation has ended, so cleanup that hangs holds the call. The deadline and a
+  client that cancels stop a generator's own `finally` at its first real wait: put cleanup
+  that has to finish into `with CancelScope(shield=True):`, with
+  `from anyio import CancelScope`.
+
+### Fixed
+
+- `failure_runtime.py` reports an operation's malformed JSON as `malformed`, which is
+  never retryable, and its own `TimeoutError` as `timeout`. Both were `upstream_error`.
+- Values, items and the end of a stream that arrive after the deadline no longer count,
+  also when the operation held the event loop. A stream whose items are always ready stops
+  at its deadline and can be cancelled.
+- An error while a stream is closed no longer replaces the failure that came first.
 
 ### Security
 

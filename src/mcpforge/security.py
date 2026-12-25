@@ -52,6 +52,9 @@ ALLOWED_IMPORTS: frozenset[str] = frozenset(
     }
 )
 
+# The only names from anyio that need no review: they protect cleanup from cancellation.
+ANYIO_CLEANUP: frozenset[str] = frozenset({"CancelScope", "move_on_after"})
+
 # Built-in function calls that are never safe in generated code.
 DANGEROUS_CALLS: frozenset[str] = frozenset(
     {
@@ -127,7 +130,7 @@ def check_security(code: str) -> list[str]:
         elif isinstance(node, ast.ImportFrom):
             if node.module:
                 top_module = node.module.split(".")[0]
-                if top_module not in ALLOWED_IMPORTS:
+                if top_module not in ALLOWED_IMPORTS and not _only_anyio_cleanup(node):
                     findings.append(
                         f"WARNING: unknown import from '{node.module}' at line {node.lineno} "
                         f"— review before execution"
@@ -146,6 +149,14 @@ def check_security(code: str) -> list[str]:
                     findings.append(f"DANGEROUS: call to '{attr_chain}()' at line {node.lineno}")
 
     return findings
+
+
+def _only_anyio_cleanup(node: ast.ImportFrom) -> bool:
+    return (
+        node.module == "anyio"
+        and node.level == 0
+        and all(alias.name in ANYIO_CLEANUP and alias.asname is None for alias in node.names)
+    )
 
 
 def _resolve_attr_chain(node: ast.Attribute) -> str | None:
