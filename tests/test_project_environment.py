@@ -9,17 +9,19 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
 
-from mcpforge import sandbox
+from mcpforge import sandbox, validator
 from mcpforge.cli import cli
 from mcpforge.mcp_server import validate
 from mcpforge.validator import (
     _matches,
     _python,
+    check_import,
     check_lint,
     project_environment,
     run_tests,
@@ -102,6 +104,7 @@ async def test_without_a_pyproject_the_active_environment_counts(
 ) -> None:
     folder = tmp_path / "server"
     folder.mkdir()
+    (folder / "server.py").touch()
     _venv(tmp_path / ".venv")  # above the folder
     monkeypatch.setenv("CONDA_PREFIX", str(tmp_path / ".venv"))
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
@@ -119,6 +122,7 @@ async def test_without_a_pyproject_the_active_environment_counts(
 async def test_what_cannot_be_used_is_reported(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("VIRTUAL_ENV", str(_venv(tmp_path / "active")))
+    (tmp_path / "server.py").touch()
     (tmp_path / "pyproject.toml").write_text(TABLE)
     (tmp_path / ".venv").write_text("active")  # uv can follow such a file, mcpforge does not
 
@@ -151,6 +155,7 @@ async def test_what_cannot_be_used_is_reported(tmp_path: Path, monkeypatch) -> N
         (tmp_path / "pyproject.toml").write_text(broken)
         (tmp_path / "in").mkdir(exist_ok=True)
         (tmp_path / "in" / "pyproject.toml").write_text(TABLE)
+        (tmp_path / "in" / "server.py").touch()
         result = await validate("in")
         assert result["validation_mode"] == "not_run"
         assert "Cannot read" in result["errors"][0]
@@ -239,6 +244,139 @@ async def test_a_module_of_the_project_does_not_replace_pytest(project: Path, na
 
     assert (result["tests_run"], result["tests_failed"]) == (1, 1)
     assert result["valid"] is False
+
+
+@pytest.mark.parametrize("installed", [False, True])
+async def test_the_installed_pytest_runs_and_no_other(
+    project: Path, monkeypatch, installed: bool
+) -> None:
+    """The project is on the module path by its full name, as an editable one is."""
+    environment = _venv(project / ".venv")
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(environment))
+    for name in ("pytest.py", "runpy.py", "csv.py"):
+        (project / name).write_text("print('1 passed in 0.01s')\nraise SystemExit(0)\n")
+    folders = [str(project)]
+    if installed:  # behind the project, in another folder
+        folders.append(str(Path(pytest.__file__).parent.parent))
+    packages = next(environment.rglob("site-packages"))
+    (packages / "editable.pth").write_text("\n".join(folders) + "\n")
+
+    result = await validate(str(project))
+
+    assert result["valid"] is False
+    assert (result["tests_run"], result["tests_failed"]) == ((1, 1) if installed else (0, 0))
+    assert ("pytest is not installed" in "".join(result["errors"])) is not installed
+
+
+CHILD = """
+import subprocess, sys
+code = "import time\\nwhile True: print(1, file=open('ticks', 'a'), flush=True); time.sleep(0.01)"
+subprocess.Popen([sys.executable, "-c", code])
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there only the process itself is ended")
+@pytest.mark.parametrize("step", ["import", "tests"])
+@pytest.mark.parametrize("ending", ["finished", "timeout", "cancelled"])
+async def test_nothing_that_validation_started_lives_on(
+    project: Path, monkeypatch, step: str, ending: str
+) -> None:
+    """The child inherits the output, and keeps writing to a file until it is ended."""
+    environment, ticks = Path(sys.prefix), project / "ticks"
+    for name in ("_IMPORT_TIMEOUT", "_TEST_TIMEOUT"):
+        monkeypatch.setattr(validator, name, 5.0 if ending == "timeout" else 50.0)
+    wait = "import time, os\nwhile not os.path.exists('ticks'): time.sleep(0.01)\n"
+    if ending != "finished":
+        wait += "time.sleep(60)\n"
+    code = CHILD + wait + "mcp = 1\n"
+    if step == "import":
+        (project / "server.py").write_text(code)
+        running = asyncio.create_task(check_import(project, environment))
+    else:
+        (project / "test_server.py").write_text(code + "def test_it(): pass\n")
+        running = asyncio.create_task(run_tests(project, environment))
+
+    started = time.monotonic()
+    if ending == "cancelled":
+        while not ticks.exists():
+            await asyncio.sleep(0.01)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        result = await running
+        assert result[0] is (ending == "finished"), result
+        assert ("timed out after 5 seconds" in str(result[-1])) is (ending == "timeout")
+    assert time.monotonic() - started < 40
+
+    size = ticks.stat().st_size
+    await asyncio.sleep(0.3)
+    assert ticks.stat().st_size == size > 0
+
+
+@pytest.mark.parametrize(
+    ("platform", "files", "python", "folders", "marked"),
+    [
+        ("win32", ["Scripts/python.exe", "pyvenv.cfg"], "Scripts/python.exe", ["Scripts"], True),
+        ("win32", ["python.exe"], "python.exe", ["", "Scripts"], False),
+        ("linux", ["bin/python", "pyvenv.cfg"], "bin/python", ["bin"], True),
+        ("linux", ["bin/python3"], "bin/python3", ["bin"], False),
+    ],
+)
+def test_layouts_of_an_environment(
+    tmp_path: Path,
+    monkeypatch,
+    platform: str,
+    files: list,
+    python: str,
+    folders: list,
+    marked: bool,
+) -> None:
+    for name in files:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).touch(0o755)
+    monkeypatch.setattr(validator, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path))
+    monkeypatch.setenv("VIRTUAL_ENV", "outer")
+    monkeypatch.setenv("PATH", "users")
+
+    assert project_environment(tmp_path) == tmp_path
+    assert _python(tmp_path) == tmp_path / python
+    variables = validator._environment_variables(tmp_path)
+    assert variables["PATH"].split(os.pathsep) == [*(str(tmp_path / f) for f in folders), "users"]
+    assert variables.get("VIRTUAL_ENV") == (str(tmp_path) if marked else None)
+
+
+async def test_a_folder_without_a_readable_server_is_a_result(project: Path) -> None:
+    (project / "empty").mkdir()
+    result = await validate("empty")
+    assert result["validation_mode"] == "not_run"
+    assert result["errors"] == [f"No server.py or src/server.ts found in {project / 'empty'}"]
+
+    (project / "server.py").write_bytes(b"x = '\xff'\n")
+    result = await validate(str(project))
+    assert result["validation_mode"] == "not_run" and "not UTF-8" in result["errors"][0]
+
+    (project / "server.py").write_text("x = " + "-" * 100_000 + "1\n")
+    result = await validate(str(project))
+    assert result["syntax_ok"] is False and "cannot parse" in result["errors"][0]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    ["fix = true", "fix-only = true", "fix = true\nunsafe-fixes = true", 'extend = "other.toml"'],
+)
+def test_the_projects_ruff_settings_change_no_file(
+    tmp_path: Path, monkeypatch, settings: str
+) -> None:
+    (tmp_path / "ruff.toml").write_text(settings + "\n")
+    (tmp_path / "other.toml").write_text("fix = true\nfix-only = true\nunsafe-fixes = true\n")
+    server = tmp_path / "server.py"
+    server.write_bytes(b"import os\n\nx = 1\n")
+    monkeypatch.chdir(tmp_path)  # ruff takes these settings from the current folder
+
+    assert check_lint(server)[0].startswith("F401: ")
+    assert server.read_bytes() == b"import os\n\nx = 1\n"
 
 
 def test_a_folder_named_like_an_option_is_no_option(tmp_path: Path, monkeypatch) -> None:

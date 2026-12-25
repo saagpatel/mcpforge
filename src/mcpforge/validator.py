@@ -7,7 +7,6 @@ Continues through lint errors to import check (lint errors help self-heal prompt
 """
 
 import ast
-import asyncio
 import json
 import logging
 import os
@@ -19,7 +18,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationNotRunResult, ValidationResult
-from mcpforge.sandbox import ruff_command, ruff_env, sandboxed_command
+from mcpforge.sandbox import ruff_command, ruff_env, run_command, sandboxed_command
 from mcpforge.security import check_security
 
 logger = logging.getLogger(__name__)
@@ -40,18 +39,22 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
         return True, []
     except SyntaxError as e:
         return False, [f"SyntaxError at line {e.lineno}: {e.msg}"]
+    except (ValueError, RecursionError, MemoryError) as e:
+        return False, [f"Python cannot parse the code: {type(e).__name__} {e}".rstrip()]
 
 
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
+    # The project's settings choose the rules, but must not make ruff write anything.
+    options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
-        # --no-cache: the project's settings could put ruff's cache anywhere.
         result = subprocess.run(
             # An absolute path cannot be read as an option.
-            ruff_command("check", "--no-cache", "--output-format=json", str(file_path.resolve())),
+            ruff_command("check", *options, str(file_path.resolve())),
             env=ruff_env(),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
     except subprocess.TimeoutExpired:
@@ -65,7 +68,7 @@ def check_lint(file_path: Path) -> list[str]:
     try:
         violations = json.loads(result.stdout)
         return [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
-    except (json.JSONDecodeError, KeyError):
+    except (ValueError, KeyError, TypeError):
         raw = (result.stdout or result.stderr).strip()
         return [raw or f"ruff exited with status {result.returncode}"]
 
@@ -130,8 +133,13 @@ def _project_root(folder: Path) -> Path | None:
 
 
 def _python(environment: Path) -> Path:
-    windows = sys.platform == "win32"
-    return environment / ("Scripts/python.exe" if windows else "bin/python")
+    """The interpreter: of a virtual environment, or else of a plain installation."""
+    names = ("bin/python", "bin/python3")
+    if sys.platform == "win32":
+        names = ("Scripts/python.exe", "python.exe")
+    return next(
+        (path for name in names if (path := environment / name).is_file()), environment / names[0]
+    )
 
 
 def project_environment(output_dir: Path) -> Path:
@@ -171,9 +179,15 @@ def project_environment(output_dir: Path) -> Path:
 def _environment_variables(environment: Path) -> dict[str, str]:
     """What activating the environment sets. Without PYTHONPATH and PYTHONHOME, which would
     bring in modules that the project does not have."""
-    kept = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
-    path = os.pathsep.join([str(_python(environment).parent), kept.get("PATH", os.defpath)])
-    return {**kept, "VIRTUAL_ENV": str(environment), "PATH": path}
+    dropped = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"}
+    kept = {k: v for k, v in os.environ.items() if k not in dropped}
+    folders = [_python(environment).parent]
+    if folders == [environment]:  # a plain installation on Windows
+        folders.append(environment / "Scripts")
+    kept["PATH"] = os.pathsep.join([*map(str, folders), kept.get("PATH", os.defpath)])
+    if (environment / "pyvenv.cfg").is_file():
+        kept["VIRTUAL_ENV"] = str(environment)
+    return kept
 
 
 # uv settings that would make `uv sync` install another project than the one it is started in.
@@ -192,33 +206,25 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
             logger.warning("uv sync blocked by package allowlist: %s", pkg_err)
             return pkg_err
 
+    env = {k: v for k, v in os.environ.items() if k not in _OTHER_PROJECT}
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "uv",
-            "sync",
-            cwd=output_dir.resolve(),
-            env={k: v for k, v in os.environ.items() if k not in _OTHER_PROJECT},
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        status, _, stderr = await run_command(
+            ["uv", "sync"], output_dir, timeout=120.0, env=env, own_group=False
         )
-    except OSError as exc:
-        return f"Dependency installation failed: {exc}"
-    try:
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-        if proc.returncode != 0:
-            msg = stderr.decode(errors="replace").strip()
-            if not msg:
-                msg = f"uv sync exited with status {proc.returncode}"
-            logger.warning("uv sync failed in %s: %s", output_dir, msg)
-            return f"Dependency installation failed: {msg}"
-        return None
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
         logger.warning("uv sync timed out after 120 seconds in %s", output_dir)
         return "Dependency installation timed out after 120 seconds"
+    except OSError as exc:
+        return f"Dependency installation failed: {exc}"
+    if status != 0:
+        msg = stderr.strip() or f"uv sync exited with status {status}"
+        logger.warning("uv sync failed in %s: %s", output_dir, msg)
+        return f"Dependency installation failed: {msg}"
+    return None
 
 
+_IMPORT_TIMEOUT = 30.0
+_TEST_TIMEOUT = 120.0
 _NOT_STARTED = "Could not start"
 _NO_PYTEST = "pytest is not installed in"
 
@@ -232,32 +238,33 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
     base_cmd = [str(_python(environment)), "-c", "from server import mcp"]
     cmd = sandboxed_command(base_cmd, output_dir)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=output_dir.resolve(),
-            env=_environment_variables(environment),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        status, _, stderr = await run_command(
+            cmd, output_dir, timeout=_IMPORT_TIMEOUT, env=_environment_variables(environment)
         )
+    except TimeoutError:
+        return False, f"Import check timed out after {_IMPORT_TIMEOUT:.0f} seconds"
     except OSError as exc:
         return False, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
-    try:
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
-        if proc.returncode == 0:
-            return True, ""
-        return False, stderr.decode(errors="replace").strip()
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return False, "Import check timed out after 30 seconds"
+    return (True, "") if status == 0 else (False, stderr.strip())
 
 
-# `python -m pytest` looks in the project folder first, where a pytest.py or code.py would load
-# in place of the real one. pytest adds the folder itself, once it has started.
-_RUN_PYTEST = (
-    "import sys; sys.path[:] = [p for p in sys.path if p]; import runpy; "
-    "runpy.run_module('pytest', run_name='__main__', alter_sys=True)"
-)
+# Runs the pytest that is installed, not a pytest.py of the project. `python -m pytest` looks in
+# the project folder first, and an editable project can be on the module path as well. So: no
+# current folder, the standard library first for the imports here, then pytest's own folder.
+_RUN_PYTEST = """\
+import os, sys
+library = os.path.dirname(os.__file__)
+standard = [p for p in sys.path if p in (library, os.path.join(library, "lib-dynload"))]
+sys.path[:] = standard + [p for p in sys.path if p and p not in standard]
+import runpy
+from importlib import metadata
+try:
+    folder = str(metadata.distribution("pytest").locate_file(""))
+except metadata.PackageNotFoundError:
+    sys.exit("No module named pytest")
+sys.path.insert(len(standard), folder)
+runpy.run_module("pytest", run_name="__main__", alter_sys=True)
+"""
 
 
 async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int, str]:
@@ -273,38 +280,30 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
     base_cmd = [python, "-c", _RUN_PYTEST, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=output_dir.resolve(),
-            env=_environment_variables(environment),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+        env = _environment_variables(environment)
+        status, output, _ = await run_command(
+            cmd, output_dir, timeout=_TEST_TIMEOUT, env=env, merge=True
         )
+    except TimeoutError:
+        return False, 0, 0, f"Tests timed out after {_TEST_TIMEOUT:.0f} seconds"
     except OSError as exc:
         return False, 0, 0, f"{_NOT_STARTED} {cmd[0]} for {environment}: {exc}"
-    try:
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-        output = stdout.decode(errors="replace")
-        if proc.returncode and not output.strip():
-            output = f"pytest exited with status {proc.returncode}"
-        if proc.returncode and output.strip().endswith("No module named pytest"):
-            output = (
-                f"{_NO_PYTEST} {environment}. Add it to the project's "
-                "development dependencies and run `uv sync` in its folder."
-            )
-        plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
-        summaries = re.findall(r"^(?:=+ )?(\d+ [^\n]+?) in [\d.]+s\b", plain_output, re.MULTILINE)
-        summary = summaries[-1] if summaries else ""
-        passed_match = re.search(r"(\d+) passed\b", summary)
-        failed_match = re.search(r"(\d+) failed\b", summary)
-        tests_passed_count = int(passed_match.group(1)) if passed_match else 0
-        tests_failed_count = int(failed_match.group(1)) if failed_match else 0
-        tests_run = tests_passed_count + tests_failed_count
-        return proc.returncode == 0, tests_run, tests_failed_count, output
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return False, 0, 0, "Tests timed out after 120 seconds"
+    if status and not output.strip():
+        output = f"pytest exited with status {status}"
+    if status and output.strip().endswith("No module named pytest"):
+        output = (
+            f"{_NO_PYTEST} {environment}. Add it to the project's "
+            "development dependencies and run `uv sync` in its folder."
+        )
+    plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
+    summaries = re.findall(r"^(?:=+ )?(\d+ [^\n]+?) in [\d.]+s\b", plain_output, re.MULTILINE)
+    summary = summaries[-1] if summaries else ""
+    passed_match = re.search(r"(\d+) passed\b", summary)
+    failed_match = re.search(r"(\d+) failed\b", summary)
+    tests_passed_count = int(passed_match.group(1)) if passed_match else 0
+    tests_failed_count = int(failed_match.group(1)) if failed_match else 0
+    tests_run = tests_passed_count + tests_failed_count
+    return status == 0, tests_run, tests_failed_count, output
 
 
 def check_plan_conformance(code: str, plan: ServerPlan) -> list[str]:
@@ -314,7 +313,7 @@ def check_plan_conformance(code: str, plan: ServerPlan) -> list[str]:
     """
     try:
         tree = ast.parse(code)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []  # Syntax checking is handled elsewhere
 
     generated_tools: set[str] = set()
@@ -391,13 +390,16 @@ async def validate_server(
     When skip_execution=True, only runs syntax check, security scan, and lint.
     When strict=True, lint errors halt validation (no import check or tests).
     """
-    try:
-        environment = None if skip_execution else project_environment(output_dir)
-    except ValueError as exc:
-        return ValidationNotRunResult(errors=[str(exc)])
-
     server_py = output_dir / "server.py"
-    code = server_py.read_text(encoding="utf-8")
+    try:
+        code = server_py.read_text(encoding="utf-8")
+        environment = None if skip_execution else project_environment(output_dir)
+    except FileNotFoundError:
+        return ValidationNotRunResult(errors=[f"No server.py found in {output_dir}"])
+    except UnicodeDecodeError as exc:
+        return ValidationNotRunResult(errors=[f"{server_py} is not UTF-8 text: {exc}"])
+    except (OSError, ValueError, RuntimeError) as exc:
+        return ValidationNotRunResult(errors=[str(exc)])
     errors: list[str] = []
 
     # Layer 1: Syntax

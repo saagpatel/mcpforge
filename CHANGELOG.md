@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set with `UV_PROJECT_ENVIRONMENT`. It used to answer `not_run`, even after `uv sync`.
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is set.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
+- A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
+- Processes that the import check or the tests started are ended with them, also after a
+  timeout or a cancelled call. They could run on, and hold up the answer. On Windows only
+  the step itself is ended.
+- The MCP server's `validate` answers `not_run` for a folder without a server and for a
+  `server.py` it cannot read, instead of failing.
 
 ## [0.4.0] - 2026-12-24
 

@@ -274,8 +274,12 @@ async def validate(server_path: str) -> dict:
     A Python project needs its dependencies installed first (`uv sync` in its folder).
     """
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
-    if (out_dir / "src" / "server.ts").exists() and not (out_dir / "server.py").exists():
-        result = await validate_server_ts(out_dir)
+    if not (out_dir / "server.py").exists():
+        if (out_dir / "src" / "server.ts").exists():
+            result = await validate_server_ts(out_dir)
+        else:
+            missing = f"No server.py or src/server.ts found in {out_dir}"
+            result = ValidationNotRunResult(errors=[missing])
     else:
         # No install: that runs the project's build code outside the sandbox.
         result = await validate_server(out_dir)
