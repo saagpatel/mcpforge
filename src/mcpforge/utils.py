@@ -36,7 +36,7 @@ def strip_code_fences(text: str) -> str:
 def replace_file(path: Path, content: str | bytes, like: Path | None = None) -> None:
     """Put a new file at `path`. A link there is replaced, whenever it appeared, not followed.
 
-    It keeps the permissions of the old file, or gets those of `like` if there is none.
+    It keeps the permissions of the old file, or gets those of `like` if that is given.
     Raises ValueError if that fails or if the file is write-protected. The old one stays then.
     """
     if isinstance(content, str):
@@ -46,7 +46,7 @@ def replace_file(path: Path, content: str | bytes, like: Path | None = None) -> 
         old = os.lstat(path).st_mode if os.path.lexists(path) else 0
         if stat.S_ISREG(old) and not os.access(path, os.W_OK):
             raise PermissionError(errno.EACCES, "it is write-protected")
-        if like is not None and not stat.S_ISREG(old):
+        if like is not None:
             old = os.lstat(like).st_mode
         mode = old & 0o777 if stat.S_ISREG(old) else None
         # O_EXCL: created here and written through its descriptor, so no link can redirect it.

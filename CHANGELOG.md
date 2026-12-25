@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Self-heal and `update` replace a project's files and no longer write through links in it.
   `update` refuses a `server.py` or `test_server.py` that is a link or write-protected.
   It stops and writes nothing if one of the two changed while the model was answering.
+  Its `.bak` files get the permissions of the originals.
 
 ## [0.4.0] - 2026-12-24
 

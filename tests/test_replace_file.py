@@ -188,5 +188,7 @@ def test_the_new_file_is_never_more_open_than_the_old_one(tmp_path, monkeypatch,
     monkeypatch.setattr(os, "open", record)
     replace_file(tmp_path / "server.py", "new")
     replace_file(tmp_path / "server.py.bak", "old", like=tmp_path / "server.py")
-    assert len(created) == 2 and all(first & ~mode == 0 for first in created)
+    (tmp_path / "server.py.bak").chmod(0o644)  # as an earlier version left it
+    replace_file(tmp_path / "server.py.bak", "old", like=tmp_path / "server.py")
+    assert len(created) == 3 and all(first & ~mode == 0 for first in created)
     assert {path.stat().st_mode & 0o777 for path in tmp_path.iterdir()} == {mode}
