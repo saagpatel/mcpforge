@@ -4,9 +4,6 @@ import os
 from collections.abc import Collection
 from pathlib import Path
 
-from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
-
 from mcpforge import __version__
 from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient
 from mcpforge.discovery import find_servers
@@ -37,6 +34,19 @@ from mcpforge.writer import (
     write_server_multi,
     write_server_ts,
 )
+
+# FastMCP reads its options from a .env in the current folder while it is imported. That
+# file can belong to any project, and FASTMCP_TRANSPORT and FASTMCP_HOST in it would open
+# this server to the network. Real environment variables, FASTMCP_ENV_FILE too, still count.
+_chosen_env_file = os.environ.get("FASTMCP_ENV_FILE")
+os.environ["FASTMCP_ENV_FILE"] = _chosen_env_file or os.devnull
+
+from fastmcp import FastMCP  # noqa: E402
+from fastmcp.exceptions import ToolError  # noqa: E402
+
+# Programs started from here, such as a generated server's tests, keep reading their own.
+if _chosen_env_file is None:
+    del os.environ["FASTMCP_ENV_FILE"]
 
 mcp = FastMCP(
     "mcpforge",
