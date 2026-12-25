@@ -132,8 +132,8 @@ async def _run_operation(operation, contract, timeout_s, response_schema):
             raise _Malformed
         items.append(value)
 
-    try:
-        with CancelScope(deadline=deadline) as scope:
+    with CancelScope(deadline=deadline) as scope:
+        try:
             value = operation() if callable(operation) else operation
             if inspect.isawaitable(value):
                 value = await value
@@ -152,24 +152,42 @@ async def _run_operation(operation, contract, timeout_s, response_schema):
                     accept(item)
             else:
                 accept(value)
-        check()
-    except Exception as error:
-        late = scope.cancel_called or loop.time() >= deadline
-        kind = "timeout" if late else _failure_kind(error)
-    finally:
-        # The first failure decides: an error while closing counts only without one,
-        # and never replaces a cancellation that is on its way to the caller.
-        try:
-            close = getattr(iterator, "aclose", None)
-            if close is not None:
-                await close()
+            check()
         except Exception as error:
-            kind = kind or _failure_kind(error)
+            late = scope.cancel_called or loop.time() >= deadline
+            kind = "timeout" if late else _failure_kind(error)
+        finally:
+            if scope.cancel_called:
+                kind = kind or "timeout"
+            # Close inside the scope, but without its deadline: a generator can yield inside
+            # a scope or task group of its own, and that has to end before this one.
+            scope.deadline = math.inf
+            closing = await _close(iterator)
+            # The first failure decides.
+            kind = kind or closing
     if kind is None:
         return {"status": "complete", "failure": None, "items": items}
     outcome = resolve_failure(contract, kind, bool(items), _DETAILS[kind])
     outcome["items"] = items if outcome["failure"]["partial_result"] else []
     return outcome
+
+
+async def _close(iterator):
+    """Close a stream and return the kind of the failure that this caused, if any."""
+    try:
+        close = getattr(iterator, "aclose", None)
+        if close is not None:
+            await close()
+    except Exception as error:
+        return _failure_kind(error)
+    except BaseExceptionGroup as group:
+        # A task group around a yield wraps the GeneratorExit that aclose() throws in.
+        rest = group.split(GeneratorExit)[1]
+        if isinstance(rest, Exception):
+            return _failure_kind(rest)
+        if rest is not None:
+            raise
+    return None
 
 
 async def call_upstream(upstream, contract, timeout_s, response_schema=None):

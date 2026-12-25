@@ -8,6 +8,7 @@ import asyncio
 import contextvars
 import importlib.metadata
 import json
+import math
 import random
 import time
 
@@ -32,6 +33,7 @@ DETAILS = {
     "upstream_error": "upstream failed",
 }
 CONTRACT = {"retryable": True, "partial_result_allowed": True}
+SCHEMA = {"type": "object"}
 
 
 class Unwind(BaseException):
@@ -80,6 +82,8 @@ def make_case(rng, **fixed):
 
     case = {
         "shape": rng.choice(["iterator", "iterator", "generator", "value"]),
+        # What the generator has open around its yields.
+        "inside": rng.choice([None, "scope", "asyncio group", "anyio group"]),
         "timeout": rng.choice([None, rng.uniform(1, 800), rng.uniform(1, 800)]),
         "partial": rng.random() < 0.6,
         "factory": pause(),
@@ -120,15 +124,19 @@ def check(case, log):
     names = [name for name, _ in log["events"]]
     used = [m for m, _ in [case["factory"], *case["steps"], case["cleanup"]]]
     used += [case["last"], case["closes"]]
+    used += [case["inside"] or ""] if case["shape"] == "generator" else []
     if "unwind" in names or "closed:unwind" in names:
-        # A cancellation that arrives later, while closing, replaces it.
-        assert log["outcome"] == "unwind" or (log["cancelled"] and log["outcome"] == "cancelled")
+        # A client or a deadline that cuts off the closing after it replaces it.
+        replaced = "interrupted" in names or (log["cancelled"] and log["outcome"] == "cancelled")
+        assert log["outcome"] == "unwind" or replaced
     elif log["cancelled"] is not None and case["request"]:
         assert log["outcome"] == "cancelled" and log["caught"], "the scope must get its own back"
     elif log["cancelled"] is not None and any("ignore" in m or "group" in m for m in used):
         pass  # A plain cancellation is lost if the operation swallows or replaces it.
-    elif log["cancelled"] is not None or "own_cancel" in names:
+    elif log["cancelled"] is not None or dict(log["events"]).get("own_cancel", math.inf) < deadline:
         assert log["outcome"] == "cancelled"
+    elif "own_cancel" in names and log["outcome"] == "cancelled":
+        pass  # After the deadline, either one may win.
     elif kind is None:
         assert log["outcome"] == {"status": "complete", "failure": None, "items": items}
     else:
@@ -147,11 +155,13 @@ def check(case, log):
         reading_ended = [at for name, at in log["events"] if name == "closing"]
         assert min([log["returned"], *reading_ended]) <= deadline + 1e-4, "ran past the deadline"
     # Every stream is closed once, before the call returns, and only the caller's
-    # cancellation interrupts that.
+    # cancellation or a deadline that interrupted a step cuts that off.
     assert names.count("closing") == names.count("acquired")
     ends = [name for name in names if name.startswith(("closed", "interrupted"))]
     assert len(ends) == names.count("closing")
-    assert "interrupted" not in ends or log["cancelled"] is not None
+    closed_at = [at for name, at in log["events"] if name == "closing"]
+    assert "interrupted" not in ends or log["cancelled"] is not None or closed_at[0] >= deadline
+    assert log["deadline_after"] == math.inf, "the caller keeps a deadline of ours"
     assert log["events_after_return"] == 0
 
 
@@ -208,6 +218,25 @@ async def run_case(case):
         await fail(case["last"])
 
     async def generator():
+        if case["inside"] == "scope":
+            with anyio.CancelScope():
+                async for item in body():
+                    yield item
+        elif case["inside"] == "asyncio group":
+            async with asyncio.TaskGroup() as group:
+                group.create_task(asyncio.sleep(0.005))
+                async for item in body():
+                    yield item
+        elif case["inside"] == "anyio group":
+            async with anyio.create_task_group() as group:
+                group.start_soon(asyncio.sleep, 0.005)
+                async for item in body():
+                    yield item
+        else:
+            async for item in body():
+                yield item
+
+    async def body():
         for index, delay in enumerate(case["steps"], 1):
             await pause(delay)
             if index < len(case["steps"]):
@@ -246,22 +275,29 @@ async def run_case(case):
                 raise
             except asyncio.CancelledError:
                 raise
-            except BaseException:
-                note(case["last"])
+            except BaseException as error:
+                note("error" if isinstance(error, ExceptionGroup) else case["last"])
                 raise
             note("item" if item != "invalid" else "invalid")
             return item
 
         async def aclose(self):
             note("closing")
+            wrapped = None
             try:
-                await self.source.aclose()
+                try:
+                    await self.source.aclose()
+                except BaseExceptionGroup as group:
+                    wrapped = group
                 await pause(case["cleanup"])
                 if case["closes"] == "hang":
                     await asyncio.Event().wait()
             except asyncio.CancelledError:
                 note("interrupted")
                 raise
+            if wrapped is not None:
+                note("closed:ok")
+                raise wrapped
             note(f"closed:{case['closes']}")
             await fail(case["closes"])
 
@@ -281,8 +317,11 @@ async def run_case(case):
     scope = anyio.CancelScope()
 
     async def request():
-        with scope:
-            return await call_operation(operation, contract, timeout, {"type": "object"})
+        try:
+            with scope:
+                return await call_operation(operation, contract, timeout, {"type": "object"})
+        finally:
+            log["deadline_after"] = anyio.current_effective_deadline()
 
     task = asyncio.create_task(request())
 
@@ -299,7 +338,7 @@ async def run_case(case):
     log["caught"] = scope.cancelled_caught
     if task.cancelled() or scope.cancelled_caught:
         log["outcome"] = "cancelled"
-    elif isinstance(task.exception(), Unwind):
+    elif isinstance(task.exception(), Unwind | BaseExceptionGroup):
         log["outcome"] = "unwind"
     else:
         log["outcome"] = task.result() | {"items": len(task.result()["items"])}
@@ -462,9 +501,9 @@ def test_scope_gets_its_own_cancellation_back(instead):
     assert _cancel_in_scope(stream() if instead == "yield" else value)
 
 
-def test_generated_servers_have_anyio_and_may_import_it_and_the_runtime():
+def test_generated_servers_have_anyio_and_may_import_the_shield():
     assert any(name.startswith("anyio") for name in importlib.metadata.requires("mcp"))
-    assert check_security("import anyio\nfrom failure_runtime import call_operation\n") == []
+    assert check_security("from anyio import CancelScope\n") == []
 
 
 @pytest.mark.parametrize("kind", ["asyncio group", "anyio group"])
@@ -501,3 +540,81 @@ def test_a_property_that_raises_is_an_error_of_the_operation(name):
     result = asyncio.run(call_operation(Stream(), CONTRACT, 5))
     # The first failure decides: the malformed read, or the stream that never started.
     assert result["failure"]["kind"] == ("malformed" if name == "aclose" else "upstream_error")
+
+
+@pytest.mark.parametrize("inside", ["scope", "asyncio group", "anyio group"])
+@pytest.mark.parametrize("ends", ["invalid", "late", "hang", "cancel", "bad schema"])
+def test_generator_that_yields_inside_a_scope_of_its_own(inside, ends):
+    """Its scope has to end before ours, whichever way the call ends."""
+    left = []
+
+    async def items():
+        yield {"value": 1}
+        if ends == "late":
+            time.sleep(0.06)
+        if ends in ("hang", "cancel"):
+            await asyncio.sleep(60)
+        yield "invalid" if ends == "invalid" else {"value": 2}
+
+    async def generator():
+        try:
+            if inside == "scope":
+                with anyio.CancelScope():
+                    async for item in items():
+                        yield item
+            elif inside == "asyncio group":
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(asyncio.sleep(0.001))
+                    async for item in items():
+                        yield item
+            else:
+                async with anyio.create_task_group() as group:
+                    group.start_soon(asyncio.sleep, 0.001)
+                    async for item in items():
+                        yield item
+        finally:
+            left.append(inside)
+
+    async def request():
+        with anyio.CancelScope() as outer:
+            if ends == "cancel":
+                asyncio.get_running_loop().call_later(0.01, outer.cancel)
+            schema = {"properties": 5, "type": "object"} if ends == "bad schema" else SCHEMA
+            result = await call_operation(
+                generator(), CONTRACT, 0.05 if ends in ("late", "hang") else 5, schema
+            )
+            assert anyio.current_effective_deadline() == math.inf
+            await asyncio.sleep(0.06)
+            return result["failure"]["kind"]
+        return "cancelled"
+
+    kinds = {"invalid": "malformed", "cancel": "cancelled", "bad schema": "upstream_error"}
+    assert asyncio.run(request()) == kinds.get(ends, "timeout")
+    assert left == [inside]
+
+
+def test_a_stream_that_stops_early_can_close_a_generator_inside_a_task_group():
+    """The group wraps the GeneratorExit of that close; it is not a failure."""
+
+    async def pages():
+        async with anyio.create_task_group():
+            while True:
+                yield {"value": 1}
+
+    class FirstOnly:
+        source, done = pages(), False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self.done:
+                raise StopAsyncIteration
+            self.done = True
+            return await anext(self.source)
+
+        async def aclose(self):
+            await self.source.aclose()
+
+    result = asyncio.run(call_operation(FirstOnly(), CONTRACT, 5, SCHEMA))
+    assert result == {"status": "complete", "failure": None, "items": [{"value": 1}]}

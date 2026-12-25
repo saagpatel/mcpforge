@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The separate cleanup time of `failure_runtime.py` (`CLEANUP_GRACE_S`). A call now ends
   when the operation has ended, so cleanup that hangs holds the call. The deadline and a
   client that cancels stop a generator's own `finally` at its first real wait: put cleanup
-  that has to finish into `with anyio.CancelScope(shield=True):`.
+  that has to finish into `with CancelScope(shield=True):`, with
+  `from anyio import CancelScope`.
 
 ### Fixed
 
