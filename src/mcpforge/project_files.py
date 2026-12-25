@@ -21,7 +21,10 @@ def confined_path(rel_path: str, output_dir: Path) -> Path:
     except (OSError, RuntimeError) as exc:
         raise ValueError(f"Unsafe path rejected (cannot be resolved): {rel_path!r}") from exc
     if not dest.is_relative_to(root):
-        raise ValueError(f"Unsafe path rejected (escapes output directory): {rel_path!r}")
+        raise ValueError(
+            f"Unsafe path rejected (escapes output directory): {rel_path!r}. "
+            "If it is a link, run the command on the real folder it points to."
+        )
     return dest
 
 
@@ -66,8 +69,9 @@ def write_project_files(files: Mapping[str, str | bytes], output_dir: Path) -> P
         name: text if isinstance(text, bytes) else text.encode("utf-8")
         for name, text in files.items()
     }
-    destinations = check_project_files(contents, output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    root = output_dir.resolve()
+    destinations = check_project_files(contents, root)
+    root.mkdir(parents=True, exist_ok=True)
     staged: list[tuple[Path, Path]] = []
     try:
         for name, dest in destinations.items():

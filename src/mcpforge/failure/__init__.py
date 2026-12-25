@@ -12,7 +12,8 @@ def _refuse_repeated_names(plan: ServerPlan) -> None:
     if repeated:
         raise ValueError(
             f"tool names must be unique, but several tools are named {', '.join(repeated)}; "
-            "they would share one failure contract and its retry permission"
+            "they would share one failure contract and its retry permission. Rename one: "
+            "with --interactive, or through its operationId in the OpenAPI file"
         )
 
 

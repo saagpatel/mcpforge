@@ -284,3 +284,81 @@ def test_repeated_names_without_failure_contracts_still_plan():
     ):
         result = CliRunner().invoke(cli, ["generate", "x", "--dry-run"])
     assert result.exit_code == 0, result.output
+
+
+def test_a_linked_server_file_is_refused_instead_of_dropped(tmp_path):
+    (tmp_path / "README.md").write_text("old")
+    (tmp_path / "server.py").symlink_to("README.md")
+    with pytest.raises(ValueError, match="same destination"):
+        write_server_multi(_plan("a"), {"server.py": "code"}, "test", tmp_path, force=True)
+    assert (tmp_path / "README.md").read_text() == "old"
+
+
+def test_output_folder_may_be_a_dangling_link(tmp_path):
+    (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    write_project_files({"server.py": "new"}, tmp_path / "link")
+    assert (tmp_path / "real/server.py").read_text() == "new"
+
+
+@pytest.mark.parametrize("language", ["python", "typescript"])
+@pytest.mark.parametrize("problem", ["nonempty", "link"])
+def test_cli_checks_the_folder_before_generating(tmp_path, language, problem):
+    linked = "README.md"
+    if problem == "link":
+        (tmp_path / linked).symlink_to(tmp_path.parent / "outside.md")
+    else:
+        (tmp_path / "mine.txt").write_text("mine")
+    generate = AsyncMock(return_value="code")
+    with (
+        patch("mcpforge.cli._create_cli_client"),
+        patch("mcpforge.cli.extract_plan", new=AsyncMock(return_value=_plan("a"))),
+        patch("mcpforge.cli.generate_server", new=generate),
+        patch("mcpforge.cli.generate_server_ts", new=generate),
+        patch("mcpforge.cli.generate_tests", new=generate),
+        patch("mcpforge.cli.generate_tests_ts", new=generate),
+    ):
+        args = ["generate", "x", "--yes", "--language", language, "--output", str(tmp_path)]
+        result = CliRunner().invoke(cli, args + ["--force"] * (problem == "link"))
+    assert result.exit_code == 1
+    assert ("escapes output" if problem == "link" else "not empty") in result.output
+    generate.assert_not_called()
+
+
+async def test_mcp_generate_checks_the_folder_before_generating(tmp_path, monkeypatch):
+    from mcpforge import mcp_server
+
+    monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+    (tmp_path / "mine.txt").write_text("mine")
+    generate = AsyncMock(return_value="code")
+    with (
+        patch("mcpforge.mcp_server._get_client"),
+        patch("mcpforge.mcp_server.extract_plan", new=AsyncMock(return_value=_plan("a"))),
+        patch("mcpforge.mcp_server.generate_server", new=generate),
+        patch("mcpforge.mcp_server.generate_tests", new=generate),
+        pytest.raises(FileExistsError, match="not empty"),
+    ):
+        await mcp_server.generate("x", output_path=".")
+    generate.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["generate", "init", "update"])
+def test_system_errors_are_messages(tmp_path, command):
+    (tmp_path / "server.py").write_text("old")
+    args = {
+        "generate": ["generate", "x", "--yes", "--force", "--output", str(tmp_path)],
+        "init": ["init", "Probe", "--force", "--output", str(tmp_path)],
+        "update": ["update", str(tmp_path), "change", "--yes"],
+    }[command]
+    with (
+        patch("mcpforge.cli._create_cli_client"),
+        patch("mcpforge.cli.extract_plan", new=AsyncMock(return_value=_plan("a"))),
+        patch("mcpforge.cli.generate_server", new=AsyncMock(return_value="code")),
+        patch("mcpforge.cli.generate_tests", new=AsyncMock(return_value="code")),
+        patch("mcpforge.cli.update_server", new=AsyncMock(return_value=("a", "b"))),
+        patch.object(Path, "replace", side_effect=OSError(28, "No space left on device")),
+    ):
+        result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert "No space left" in result.output
+    assert _files(tmp_path) == {"server.py": b"old"}

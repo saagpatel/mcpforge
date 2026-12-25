@@ -30,6 +30,7 @@ from mcpforge.updater import update_server
 from mcpforge.validator import uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
+    check_output_dir,
     resolve_default_output_dir,
     resolve_output_dir,
     write_server,
@@ -181,6 +182,7 @@ async def generate(
     else:
         out_dir = resolve_default_output_dir(server_plan, workspace)
 
+    check_output_dir(server_plan, out_dir, language=language)
     template_hint = TEMPLATE_HINTS.get(template, "")
     if language == "typescript":
         server_code = await generate_server_ts(server_plan, client)

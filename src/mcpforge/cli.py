@@ -47,6 +47,7 @@ from mcpforge.utils import strip_code_fences
 from mcpforge.validator import check_plan_conformance, uv_sync, validate_server
 from mcpforge.validator_ts import TypeScriptWriteOnlyResult, validate_server_ts
 from mcpforge.writer import (
+    check_output_dir,
     resolve_default_output_dir,
     resolve_output_dir,
     write_server,
@@ -278,6 +279,8 @@ async def _run_generate(
 
     output_root = None if output else Path.cwd().resolve()
     output_path = Path(output) if output else resolve_default_output_dir(plan, output_root)
+
+    check_output_dir(plan, output_path, language=language, force=force)
 
     # Stage 2: Generate code
     if language == "typescript":
@@ -630,7 +633,7 @@ def pagination_example_command(pattern: str, output_dir: Path, force: bool) -> N
         raise click.ClickException(f"output directory is not empty: {output_dir}; use --force")
     try:
         generate_example(pattern, output_dir)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"wrote {pattern} pagination example to {output_dir}")
 
@@ -662,7 +665,7 @@ def pagination_docs_command(output_dir: Path, check_only: bool) -> None:
         return
     try:
         write_docs(out)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"wrote pagination docs to {out}")
 
@@ -691,7 +694,7 @@ def failure_docs_command(target: Path, check_only: bool) -> None:
         return
     try:
         write_project_files({target.name: expected}, target.parent)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"wrote failure docs to {target}")
 
@@ -986,10 +989,7 @@ def generate(
         )
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise SystemExit(1)
-    except FileExistsError as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 
@@ -1035,10 +1035,7 @@ def demo(output: str, force: bool) -> None:
         )
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
-    except ValueError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise SystemExit(1)
-    except FileExistsError as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 
@@ -1076,10 +1073,7 @@ def update(path: str, request: str, model: str, provider: str, yes: bool) -> Non
         asyncio.run(_run_update(path, request, model, provider, yes))
     except click.exceptions.Abort:
         console.print("[yellow]Aborted.[/yellow]")
-    except FileNotFoundError as exc:
-        console.print(f"[red]Error:[/red] {exc}")
-        raise SystemExit(1)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 
@@ -1299,7 +1293,7 @@ def init(
 
     try:
         write_server(plan, server_code, test_code, output_path, force=force)
-    except (FileExistsError, ValueError) as exc:
+    except (ValueError, OSError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 

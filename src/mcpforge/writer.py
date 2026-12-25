@@ -11,9 +11,29 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from mcpforge.failure import effective_contracts, plan_declares_contracts
 from mcpforge.models import ServerPlan
-from mcpforge.project_files import confined_path, name_key, write_project_files
+from mcpforge.project_files import (
+    check_project_files,
+    confined_path,
+    name_key,
+    write_project_files,
+)
 
 _JINJA_SYNTAX_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}")
+_PYTHON_TEMPLATES = (
+    ("pyproject.toml.j2", "pyproject.toml"),
+    ("README.md.j2", "README.md"),
+    ("config.json.j2", "config.json"),
+    ("env.example.j2", ".env.example"),
+    ("fastmcp.json.j2", "fastmcp.json"),
+)
+_TYPESCRIPT_TEMPLATES = (
+    ("ts/package.json.j2", "package.json"),
+    ("ts/tsconfig.json.j2", "tsconfig.json"),
+    ("ts/config.json.j2", "config.json"),
+    ("ts/gitignore.j2", ".gitignore"),
+    ("ts/env.example.j2", ".env.example"),
+    ("ts/README.md.j2", "README.md"),
+)
 
 
 def resolve_output_dir(
@@ -101,6 +121,33 @@ def _failure_artifacts(plan: ServerPlan) -> dict[str, str]:
     }
 
 
+def _refuse_nonempty(output_dir: Path, force: bool) -> None:
+    if output_dir.exists() and any(output_dir.iterdir()) and not force:
+        raise FileExistsError(
+            f"{output_dir} already exists and is not empty. Use force=True to overwrite."
+        )
+
+
+def check_output_dir(
+    plan: ServerPlan, output_dir: Path, *, language: str = "python", force: bool = False
+) -> None:
+    """Refuse before the model calls what the writers would refuse after them.
+
+    This covers the files that every generated project has. Other files that the
+    model names are checked when they are written.
+    """
+    output_dir = output_dir.resolve()
+    _refuse_nonempty(output_dir, force)
+    if language == "typescript":
+        names = ["src/server.ts", "src/server.test.ts"]
+        names += [name for _template, name in _TYPESCRIPT_TEMPLATES]
+    else:
+        names = ["server.py", "test_server.py", *(name for _template, name in _PYTHON_TEMPLATES)]
+        if plan_declares_contracts(plan):
+            names += _failure_artifacts(plan)
+    check_project_files(names, output_dir)
+
+
 def write_server(
     plan: ServerPlan,
     server_code: str,
@@ -117,10 +164,7 @@ def write_server(
         The resolved output directory path.
     """
     output_dir = output_dir.resolve()
-    if output_dir.exists() and any(output_dir.iterdir()) and not force:
-        raise FileExistsError(
-            f"{output_dir} already exists and is not empty. Use force=True to overwrite."
-        )
+    _refuse_nonempty(output_dir, force)
 
     _validate_template_context(plan)
     env = SandboxedEnvironment(loader=BaseLoader(), autoescape=False)
@@ -130,13 +174,7 @@ def write_server(
     if plan_declares_contracts(plan):
         outputs.update(_failure_artifacts(plan))
 
-    for tmpl_name, out_name in [
-        ("pyproject.toml.j2", "pyproject.toml"),
-        ("README.md.j2", "README.md"),
-        ("config.json.j2", "config.json"),
-        ("env.example.j2", ".env.example"),
-        ("fastmcp.json.j2", "fastmcp.json"),
-    ]:
+    for tmpl_name, out_name in _PYTHON_TEMPLATES:
         template_src = _load_template(tmpl_name)
         outputs[out_name] = env.from_string(template_src).render(**context)
 
@@ -156,16 +194,14 @@ def write_server_multi(
     `test_code` is written as test_server.py in the output directory root.
     """
     output_dir = output_dir.resolve()
-    if output_dir.exists() and any(output_dir.iterdir()) and not force:
-        raise FileExistsError(
-            f"{output_dir} already exists and is not empty. Use force=True to overwrite."
-        )
+    _refuse_nonempty(output_dir, force)
 
-    # Validate generated paths to prevent traversal
-    generated = {
-        str(_validate_rel_path(rel_path, output_dir).relative_to(output_dir)): content
-        for rel_path, content in files.items()
-    }
+    # Validate generated paths to prevent traversal. Compare them by the name the model
+    # gave, not by where a link leads, so that no file is dropped because of a link.
+    generated = {}
+    for rel_path, content in files.items():
+        _validate_rel_path(rel_path, output_dir)
+        generated[os.path.normpath(rel_path)] = content
     outputs = {"test_server.py": test_code}
     if plan_declares_contracts(plan):
         outputs.update(_failure_artifacts(plan))
@@ -174,13 +210,7 @@ def write_server_multi(
     _validate_template_context(plan)
     env = SandboxedEnvironment(loader=BaseLoader(), autoescape=False)
     context = {"plan": plan}
-    for tmpl_name, out_name in [
-        ("pyproject.toml.j2", "pyproject.toml"),
-        ("README.md.j2", "README.md"),
-        ("config.json.j2", "config.json"),
-        ("env.example.j2", ".env.example"),
-        ("fastmcp.json.j2", "fastmcp.json"),
-    ]:
+    for tmpl_name, out_name in _PYTHON_TEMPLATES:
         template_src = _load_template(tmpl_name)
         outputs[out_name] = env.from_string(template_src).render(**context)
 
@@ -206,10 +236,7 @@ def write_server_ts(
         The resolved output directory path.
     """
     output_dir = output_dir.resolve()
-    if output_dir.exists() and any(output_dir.iterdir()) and not force:
-        raise FileExistsError(
-            f"{output_dir} already exists and is not empty. Use force=True to overwrite."
-        )
+    _refuse_nonempty(output_dir, force)
 
     _validate_template_context(plan)
     env = SandboxedEnvironment(loader=BaseLoader(), autoescape=False)
@@ -217,14 +244,7 @@ def write_server_ts(
 
     outputs = {"src/server.ts": server_code, "src/server.test.ts": test_code}
 
-    for tmpl_name, out_name in [
-        ("ts/package.json.j2", "package.json"),
-        ("ts/tsconfig.json.j2", "tsconfig.json"),
-        ("ts/config.json.j2", "config.json"),
-        ("ts/gitignore.j2", ".gitignore"),
-        ("ts/env.example.j2", ".env.example"),
-        ("ts/README.md.j2", "README.md"),
-    ]:
+    for tmpl_name, out_name in _TYPESCRIPT_TEMPLATES:
         template_src = _load_template(tmpl_name)
         outputs[out_name] = env.from_string(template_src).render(**context)
 
