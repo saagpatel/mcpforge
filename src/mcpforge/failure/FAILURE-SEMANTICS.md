@@ -55,16 +55,28 @@ TypeScript version of the runtime.
 
 What it does not promise:
 
+- **Cleanup that waits can be cut off when a client cancels.** MCP cancels a request
+  through an anyio scope, which cancels again at every `await` until the call has ended.
+  So `aclose()` and a generator's own `finally` stop at their first real wait. Put cleanup
+  that has to finish, such as a rollback or an unlock, into a shield:
+
+  ```python
+  finally:
+      with anyio.CancelScope(shield=True):
+          await connection.rollback()
+  ```
+
+  anyio is installed with every generated server, because `mcp` needs it.
 - **Cleanup has no time limit.** The call returns when the operation has ended and its
-  stream is closed. Cleanup that hangs holds the call until the caller cancels it. Put a
-  timeout into the operation if its cleanup needs one.
-- **A generator's own `finally` can be interrupted.** If it runs because the generator
-  ended or failed by itself, it is part of the step that the deadline or a cancellation
-  interrupts. An error it raises replaces the generator's earlier error. `aclose()` by the
-  runtime is not interrupted by the deadline, only by the caller's cancellation.
+  stream is closed. Cleanup that hangs holds the call; behind a shield not even the client
+  can end it. Use `anyio.move_on_after(5, shield=True)` for a limit.
+- **The deadline can interrupt a generator's own `finally`,** once, if the generator ended
+  or failed by itself. It is part of the same step. An error it raises replaces the
+  generator's earlier error. The deadline does not interrupt `aclose()` by the runtime.
 - **Blocking code can't be interrupted.** Neither can an operation that ignores
   cancellation.
 - **A synchronous generator is not a stream.** It counts as one value.
+- **Context variables are not isolated.** What the operation sets stays set in the caller.
 
 The examples below are generated from the packaged synthetic upstream fixtures
 and the Python runtime. Regenerate them with

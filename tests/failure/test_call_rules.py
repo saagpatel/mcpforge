@@ -6,13 +6,16 @@ exact. The operation logs what happens; `check` derives the only right outcome.
 
 import asyncio
 import contextvars
+import importlib.metadata
 import json
 import random
 import time
 
+import anyio
 import pytest
 
 from mcpforge.failure.runtime_py import call_operation
+from mcpforge.security import check_security
 
 KINDS = {
     "invalid": "malformed",
@@ -350,3 +353,71 @@ def test_operation_runs_in_the_callers_task_and_context():
         assert asyncio.current_task().cancelling() == 0
 
     asyncio.run(call())
+
+
+def _cancel_in_scope(operation):
+    """Cancel the way MCP cancels a request; return whether the scope took it."""
+
+    async def request():
+        with anyio.CancelScope() as scope:
+            asyncio.get_running_loop().call_later(0.01, scope.cancel)
+            await call_operation(operation, CONTRACT, 30)
+        return scope.cancelled_caught
+
+    return asyncio.run(request())
+
+
+@pytest.mark.parametrize("shield", [False, True])
+@pytest.mark.parametrize("closed_by", ["generator", "runtime"])
+def test_client_cancellation_cuts_off_cleanup_without_a_shield(shield, closed_by):
+    steps = []
+
+    async def cleanup():
+        with anyio.CancelScope(shield=shield):
+            steps.append("sent")
+            await asyncio.sleep(0.02)
+            steps.append("confirmed")
+
+    async def generator():
+        try:
+            yield {"value": 1}
+            await asyncio.sleep(60)
+        finally:
+            await cleanup()
+
+    class Stream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.sleep(60)
+
+        async def aclose(self):
+            await cleanup()
+
+    assert _cancel_in_scope(generator() if closed_by == "generator" else Stream())
+    assert steps == (["sent", "confirmed"] if shield else ["sent"])
+
+
+@pytest.mark.parametrize("instead", ["raise", "return", "yield"])
+def test_scope_gets_its_own_cancellation_back(instead):
+    """Also when the operation raises or returns something else instead."""
+
+    async def value():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            if instead == "raise":
+                raise RuntimeError("cleanup failed") from None
+            return {"value": 1}
+
+    async def stream():
+        while True:
+            yield await value()
+
+    assert _cancel_in_scope(stream() if instead == "yield" else value)
+
+
+def test_generated_servers_have_anyio_and_may_import_it():
+    assert any(name.startswith("anyio") for name in importlib.metadata.requires("mcp"))
+    assert check_security("import anyio\n") == []

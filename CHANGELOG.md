@@ -13,9 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mcpforge contracts fixtures`, which now runs the two Python server types and no longer
   needs Node.js.
 - The separate cleanup time of `failure_runtime.py` (`CLEANUP_GRACE_S`). A call now ends
-  when the operation has ended, as with `asyncio.timeout`: cleanup that hangs holds the
-  call until it is cancelled, and a generator's own `finally` can be interrupted by the
-  deadline.
+  when the operation has ended. Cleanup that hangs holds the call, and the deadline can
+  interrupt a generator's own `finally`. When a client cancels, cleanup stops at its first
+  real wait: put cleanup that has to finish into `with anyio.CancelScope(shield=True):`.
 
 ### Fixed
 

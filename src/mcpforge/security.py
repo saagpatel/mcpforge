@@ -36,6 +36,7 @@ ALLOWED_IMPORTS: frozenset[str] = frozenset(
         "uuid",
         "warnings",
         # Common third-party packages used by MCP servers
+        "anyio",
         "aiohttp",
         "aiosqlite",
         "asyncpg",

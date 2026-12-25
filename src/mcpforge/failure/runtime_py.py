@@ -112,10 +112,9 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
         return scope.expired() or (deadline is not None and loop.time() >= deadline)
 
     def check():
-        # The operation may have swallowed the CancelledError of either.
-        if task.cancelling() > cancel_requests:
-            raise asyncio.CancelledError
-        if late():
+        # The operation may have swallowed the CancelledError of a cancellation or of the
+        # deadline. Stop reading for both; a cancellation is raised below, after closing.
+        if late() or task.cancelling() > cancel_requests:
             raise TimeoutError
 
     def accept(value):
@@ -157,6 +156,9 @@ async def call_operation(operation, contract, timeout_s, response_schema=None):
             except Exception as error:
                 kind = kind or _failure_kind(error)
     if task.cancelling() > cancel_requests:
+        # An anyio scope, such as the one MCP cancels a request with, accepts only its own
+        # CancelledError and repeats it at every wait. Plain asyncio gets a new one.
+        await asyncio.sleep(0)
         raise asyncio.CancelledError
     if kind is None:
         return {"status": "complete", "failure": None, "items": items}
