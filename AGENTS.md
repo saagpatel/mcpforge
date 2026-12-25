@@ -14,7 +14,7 @@
 ## Setup
 
 - Python is set by `.python-version` to the 3.12 line.
-- uv 0.13.9 or newer is required by `pyproject.toml`; CI pins exactly 0.13.9.
+- Use uv 0.13.9 or newer; `pyproject.toml` accepts 0.13.0. CI pins exactly 0.13.9.
 - Run `make setup` to install the locked dependencies.
 - The `.cursor/environment.json` setup uses `.cursor/install.sh`, which uses Python 3.12 and uv 0.13.9, syncs from `uv.lock`, and runs credential-free checks. Do not copy local credentials or configuration into Cloud. Hosted generation checks remain opt-in.
 - For Codex Cloud, use the portable [MCP Forge Cloud workflow skill](.agents/skills/mcpforge-cloud-workflow/SKILL.md). Follow supplied startup instructions and use the existing isolated task checkout. Prepared startup permits authorized source edits and commits. Refresh installation only when the supplied procedure requires it; do not upgrade dependencies or change locks to bypass startup failures.
