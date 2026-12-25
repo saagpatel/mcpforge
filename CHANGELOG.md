@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file outside the project.
 - `generate --force`, `init --force` and `contracts pagination-example --force` stop too if a
   file they would write, or a folder on the way to it, is a link.
+- Self-heal sends less to the model provider when a server can't be imported: the
+  exception's type, its message and the traceback lines inside `server.py`. It used to send
+  the complete error output, with everything the server logged and full local paths. It also
+  no longer sends output of ruff that isn't a problem in `server.py`. Your own screen shows
+  everything as before. A secret in the exception's message is still sent, unless it is a
+  string of 20 or more token characters.
 
 ## [0.4.0] - 2026-12-24
 

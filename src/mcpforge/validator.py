@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
+from mcpforge.repair import IMPORT_CHECK, lint_for_repair, split_import_report
 from mcpforge.sandbox import UV_RUN, sandboxed_command
 from mcpforge.security import check_security
 
@@ -124,7 +125,7 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
     The command is wrapped with sandbox-exec on macOS to restrict
     network access and filesystem writes outside the output directory.
     """
-    base_cmd = [*UV_RUN, "python", "-c", "from server import mcp"]
+    base_cmd = [*UV_RUN, "python", "-c", IMPORT_CHECK]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -272,7 +273,7 @@ async def validate_server(
     syntax_ok, syntax_errors = check_syntax(code)
     if not syntax_ok:
         errors.extend(syntax_errors)
-        return ValidationResult(syntax_ok=False, errors=errors)
+        return ValidationResult(syntax_ok=False, errors=errors, repair_errors=syntax_errors)
 
     # Layer 1.5: Security scan (block execution on dangerous patterns)
     security_findings = check_security(code)
@@ -284,11 +285,14 @@ async def validate_server(
             lint_errors=[],
             import_ok=False,
             errors=errors,
+            repair_errors=security_findings,
         )
 
     # Layer 2: Lint (continue to import even with lint errors, unless strict)
     lint_errors = check_lint(server_py)
     errors.extend(lint_errors)
+    # `errors` is for the user. Only `repair_errors` goes to the model provider.
+    repair_errors = [*security_findings, *lint_for_repair(lint_errors)]
 
     if strict and lint_errors:
         return ValidationResult(
@@ -296,6 +300,7 @@ async def validate_server(
             lint_errors=lint_errors,
             import_ok=False,
             errors=errors,
+            repair_errors=repair_errors,
         )
 
     # Early return when execution is disabled (--no-execute)
@@ -305,11 +310,14 @@ async def validate_server(
             lint_errors=lint_errors,
             import_ok=False,
             errors=errors,
+            repair_errors=repair_errors,
         )
 
     # Layer 3: Import check
     import_ok, import_error = await check_import(output_dir)
     if not import_ok:
+        import_error, import_report = split_import_report(import_error)
+        repair_errors.append(import_report)
         if import_error:
             errors.append(import_error)
         return ValidationResult(
@@ -317,6 +325,7 @@ async def validate_server(
             lint_errors=lint_errors,
             import_ok=False,
             errors=errors,
+            repair_errors=repair_errors,
         )
 
     # Layer 4: Tests
@@ -331,4 +340,5 @@ async def validate_server(
         tests_failed=tests_failed,
         test_output=test_output,
         errors=errors,
+        repair_errors=repair_errors,
     )

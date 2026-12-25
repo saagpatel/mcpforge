@@ -362,7 +362,7 @@ async def _run_generate(
                 ) as progress:
                     task = progress.add_task("Attempting self-heal...", total=None)
                     refuse_links(output_path)
-                    fixed = await attempt_fix(main_code, result.errors, client)
+                    fixed = await attempt_fix(main_code, result.repair_errors, client)
                     if fixed:
                         refuse_links(output_path)
                         (output_path / "server.py").write_text(fixed, encoding="utf-8")
@@ -448,7 +448,7 @@ async def _run_generate(
             ) as progress:
                 task = progress.add_task("Attempting self-heal...", total=None)
                 refuse_links(output_path)
-                fixed = await attempt_fix(server_code, result.errors, client)
+                fixed = await attempt_fix(server_code, result.repair_errors, client)
                 if fixed:
                     refuse_links(output_path)
                     (output_path / "server.py").write_text(fixed, encoding="utf-8")
@@ -520,7 +520,7 @@ async def _run_update(
         ) as progress:
             task = progress.add_task("Attempting self-heal...", total=None)
             refuse_links(output_dir)
-            fixed = await attempt_fix(server_code, result.errors, client)
+            fixed = await attempt_fix(server_code, result.repair_errors, client)
             if fixed:
                 refuse_links(output_dir)
                 (output_dir / "server.py").write_text(fixed, encoding="utf-8")
