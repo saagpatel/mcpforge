@@ -1,6 +1,6 @@
 [project]
 name = "fastmcp-builder"
-version = "0.3.4"
+version = "0.4.0"
 description = "Generate complete, runnable FastMCP 3.x MCP servers from plain-English descriptions"
 authors = [
     { name = "saagpatel" },
@@ -23,7 +23,7 @@ classifiers = [
 dependencies = [
     "anthropic>=0.87.0",
     "click>=8.1.0",
-    "fastmcp>=3.4.2",
+    "fastmcp>=3.4.10,<4",
     "jinja2>=3.1.6",
     # openai is a default dep: it backs --provider openai and --provider openrouter,
     # both eagerly imported at startup via src/mcpforge/providers.py.
@@ -31,6 +31,8 @@ dependencies = [
     "pydantic>=2.0.0",
     "rich>=15.0.0",
     "pyyaml>=6.0.3",
+    # the validator runs ruff through this interpreter, so it must ship with the package.
+    "ruff>=0.15.10",
 ]
 
 [project.scripts]

@@ -7,45 +7,108 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+This release collects six months of work since 0.3.4. For installers, the main
+change is that new servers and every bundled example now ask for
+`fastmcp>=3.4.10,<4`, so they no longer pick up FastMCP 4 unseen.
+
 ### Added
 
-- Generated pagination contract documentation, self-contained installable example
-  servers, and credential-free fixture checks through the additive
-  `mcpforge contracts` command group.
-- Added `mcpforge contracts pagination-example` for cursor, offset, and page-token
-  projects, with installable examples under [examples/pagination](examples/pagination/).
+- `mcpforge contracts`: shared contracts for failure outcomes and pagination,
+  with documentation, a CLI group and credential-free fixture checks.
+- `mcpforge contracts pagination-example` writes an installable example server
+  for cursor, offset or page-token pagination. Three of them are committed under
+  [examples/pagination](examples/pagination/).
+- Failure contracts for generated Python servers: defined behaviour for timeouts,
+  cancellation and cleanup, in `failure_contracts.json` and `failure_runtime.py`.
+  They are written when a tool declares a failure contract or pagination. An OpenAPI
+  operation with a recognised pagination parameter (`cursor`, `page_token`, `offset`
+  and similar) gets them without asking. All tools of that server that call an upstream
+  service are then generated to return a `status`, `failure` and `items` envelope
+  instead of the raw response. Check `status`: a failure there does not set `isError`.
+  Only the pagination examples and the contract fixtures set it.
+  Generated TypeScript servers don't have this; a TypeScript version of the runtime
+  is used by `mcpforge contracts fixtures` only.
+- A no-execute forge receipt for SafeForge, which also records the runtime
+  inputs it was built from.
+- `scripts/stranger_test.sh`: installs mcpforge into an empty temporary folder
+  (from PyPI or a local wheel), runs the offline weather demo, and runs the demo's
+  own tests. It needs no API key and makes no model call.
+- Tests that fail if any template or example lacks the FastMCP upper limit, and
+  that the version in `pyproject.toml`, `__init__.py`, `server.json`, the README
+  and the changelog all agree.
 
+### Changed
+
+- FastMCP is now `>=3.4.10,<4` in the package, both generated-project templates,
+  `fastmcp.json`, and every example.
+- Generated servers listen at other paths. `fastmcp.json` names `/mcp` instead of
+  `/mcp/`, and servers with the SSE transport use `/sse` instead of `/mcp`, in
+  `config.json` too. Update client settings when you regenerate a server.
+- TypeScript generation with a transport other than stdio is refused. It used to go
+  on although the generated server only speaks stdio.
+- The MCP server's `validate` tool no longer installs a Python project's dependencies.
+  Installing can run the project's own build code. Without a `.venv` it reports
+  `not_run` and asks you to review the project and run `uv sync`. Servers that
+  mcpforge generated and installed validate as before.
+- `mcpforge inspect` lists every function under a decorator called `tool`, on any
+  object. `tools.unsure` holds the names it cannot settle from the decorator, and
+  `tools.parse_error` says why a file could not be parsed.
+- The README shows the safe `mcp-audit check` command first.
+- Release builds are reproducible: the publish workflow rebuilds from a fresh
+  clone, compares checksums, writes a software bill of materials and signs build
+  provenance. A new check runs the same steps on pull requests.
+- CI uses uv 0.13.9, and the repository accepts 0.13.0 or newer. `make check` runs
+  every local check in one command.
+- Repository housekeeping: Cursor Cloud environment, privacy cleanup of
+  home-directory paths in docs, and workflow permission and action pinning.
 
 ### Fixed
 
-- Python validation reports a failed pytest process even with empty output and
-  counts passed and failed tests from the final pytest summary.
-- Updates require a JSON provider response with string `server_code` and
-  `test_code` fields before replacing either file.
-- Inspection and discovery report malformed project configuration with the file
-  path. Inspection recognizes Python tools with decorator arguments and literal names.
-- OpenAPI generation identifies malformed path items and HTTP operations and
-  honors the requested transport in the CLI and MCP server.
-- MCP generation checks language, template, transport, and profile choices
-  before planning. Relative MCP paths resolve from the configured workspace,
-  and discovery requires a directory.
-- MCP initialization reports the mcpforge package version. The registered
-  generation description and README now describe dry runs and tool side effects.
+- Generated projects require patched MCP SDK releases, and the package allowlist
+  accepts only known distributions (names are compared the standard way).
+- Default output paths for generated servers stay inside the working folder.
+- Validation stops after a failed or rejected install, runs ruff through the
+  interpreter and says when it is missing, and reports a failed pytest run even
+  when it prints nothing. Passed and failed counts come from the final summary.
+- Updates must return JSON with string `server_code` and `test_code` fields
+  before either file is replaced.
+- Inspection and discovery name the file when a project's configuration is
+  malformed, and accept a null deployment transport.
+- OpenAPI generation reports malformed path items and operations and honors the
+  requested transport in the CLI and the MCP server. Plan previews honor an
+  explicit transport.
+- The MCP server reports the mcpforge version at initialization and checks
+  language, template, transport and profile choices before planning. Relative
+  paths resolve from the configured workspace.
+- `mcpforge doctor --json` exits 1 when a prerequisite check fails. `doctor` checks
+  the `ruff` that comes with mcpforge instead of one on `PATH`, and no longer needs a
+  `pytest` on `PATH`, because every generated project installs its own.
+- TypeScript `--no-execute` and MCP `no_execute` write files without installing,
+  type checking or running tests, and say so.
+- A generator's own cleanup is no longer interrupted by a timeout or
+  cancellation.
+- The interactive OpenAPI flow creates its client before refinement.
+- The reproducibility checker reports build failures with exit code 2.
+- Validation works on Macs where uv keeps its cache outside the project: the
+  sandboxed import check and tests use a cache inside the project folder, so valid
+  servers are no longer reported as invalid.
+- `ruff` is now a runtime dependency, and validation runs it through the installed
+  interpreter. A plain install crashed in validation, the demo included, when no
+  `ruff` was on `PATH`.
+- The installed `mcpforge version` now matches the package version. The 0.3.4
+  wheel printed 0.3.3.
 
-- Generated failure-aware tool results signal failed outcomes with `isError` and
-  preserve their structured envelope; incomplete outcomes remain normal results.
+### Security
 
-- `mcpforge doctor --json` now exits 1 when prerequisite checks fail and 0 when
-  they succeed, matching ordinary `doctor` while preserving the complete JSON report.
-- TypeScript `--no-execute` and MCP `no_execute` now write generated files without
-  installing dependencies, type checking, or running generated tests. The CLI
-  reports skipped validation and exits successfully after writing; MCP responses
-  identify write-only generation without claiming the server was validated.
+- Dependency updates for published advisories, including click, mcp, cryptography,
+  dnspython, anyio, PyJWT and joserfc, plus zod in the TypeScript examples.
 
 ### Tests
 
-- Raised local test coverage from 84.32% to 91.55%, clearing the
-  `--cov-fail-under=90` gate without production-code changes.
+- Coverage raised from 84% to 92% and the 90% gate cleared. Added TypeScript
+  generation, protocol and package-allowlist coverage.
 
 ## [0.3.4] - 2026-06-28
 
@@ -177,7 +240,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial project scaffold
 - Basic FastMCP server generation prototype
 
-[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.0
 [0.3.4]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.4
 [0.3.3]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.3
 [0.3.2]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.2

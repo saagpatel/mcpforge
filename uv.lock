@@ -362,7 +362,7 @@ wheels = [
 
 [[package]]
 name = "fastmcp-builder"
-version = "0.3.4"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
@@ -373,6 +373,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "rich" },
+    { name = "ruff" },
 ]
 
 [package.dev-dependencies]
@@ -386,12 +387,13 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = ">=0.87.0" },
     { name = "click", specifier = ">=8.1.0" },
-    { name = "fastmcp", specifier = ">=3.4.2" },
+    { name = "fastmcp", specifier = ">=3.4.10,<4" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "openai", specifier = ">=2.36.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rich", specifier = ">=15.0.0" },
+    { name = "ruff", specifier = ">=0.15.10" },
 ]
 
 [package.metadata.requires-dev]

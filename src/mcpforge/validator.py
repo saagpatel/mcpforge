@@ -42,8 +42,9 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
     try:
+        # -P: without it, a ruff.py in the current folder would run instead of ruff.
         result = subprocess.run(
-            [sys.executable, "-m", "ruff", "check", "--output-format=json", str(file_path)],
+            [sys.executable, "-P", "-m", "ruff", "check", "--output-format=json", str(file_path)],
             capture_output=True,
             text=True,
             timeout=30,

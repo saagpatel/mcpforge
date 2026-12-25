@@ -137,7 +137,7 @@ class TestWriteServer:
         out = tmp_path / "output"
         write_server(plan, "s", "t", out)
         content = (out / "pyproject.toml").read_text()
-        assert "fastmcp>=3.1.0" in content
+        assert "fastmcp>=3.4.10,<4" in content
         assert "mcp>=1.30.0" in content
 
     def test_pyproject_toml_testpaths_is_dot(self, tmp_path):

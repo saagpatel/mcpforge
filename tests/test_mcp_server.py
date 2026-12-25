@@ -139,19 +139,39 @@ class TestMcpServerTools:
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
         (tmp_path / "server.py").write_text("code")
+        (tmp_path / ".venv").mkdir()
         with (
             patch(
                 "mcpforge.mcp_server.validate_server",
                 new=AsyncMock(return_value=_valid_result()),
             ),
-            patch("mcpforge.mcp_server.uv_sync", new=AsyncMock(return_value=None)),
+            patch("mcpforge.mcp_server.uv_sync", new=AsyncMock(return_value=None)) as uv_sync,
         ):
             result = await validate(str(tmp_path))
 
+        uv_sync.assert_not_awaited()
         assert result["valid"] is True
         assert result["syntax_ok"] is True
         assert result["import_ok"] is True
         assert isinstance(result["lint_errors"], list)
+
+    async def test_validate_tool_never_installs(self, tmp_path: Path, monkeypatch):
+        """Installing runs project code outside the sandbox, so validate() asks for it."""
+        from mcpforge.mcp_server import validate
+
+        monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
+        (tmp_path / "server.py").write_text("code")
+        with (
+            patch("asyncio.create_subprocess_exec", new=AsyncMock()) as start,
+            patch("subprocess.run") as run,
+        ):
+            result = await validate(str(tmp_path))
+
+        start.assert_not_called()
+        run.assert_not_called()
+        assert result["valid"] is False
+        assert result["validation_mode"] == "not_run"
+        assert "uv sync" in result["errors"][0]
 
     async def test_generate_tool_calls_extract_plan(self, tmp_path: Path, monkeypatch):
         """generate() tool calls extract_plan."""
