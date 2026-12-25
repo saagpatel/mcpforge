@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   output. A Vitest that fails without a message no longer counts as a success. With `--json`
   the output is in `test_output`. The MCP server's `validate` says it with the one fixed
   sentence and returns no output.
+- `validate` answers `not_run` for a `server.py` it cannot read, instead of failing.
+- When the import check, the tests, `tsc` or Vitest run out of time or are cancelled, what
+  is still in their process group is ended as well. It could run on, and hold up the
+  answer. What a step leaves behind after a normal end, or what moved out of the group,
+  runs on. On Windows only the step itself is ended.
 - The command line prints names, paths and messages as they are. Square brackets in them
   could end it with an error of its own, and control characters reached the terminal.
   Not covered: Unicode line separators and bidirectional marks are printed unchanged, and

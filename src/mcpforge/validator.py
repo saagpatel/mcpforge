@@ -7,7 +7,6 @@ Continues through lint errors to import check (lint errors help self-heal prompt
 """
 
 import ast
-import asyncio
 import json
 import logging
 import os
@@ -30,6 +29,7 @@ from mcpforge.sandbox import (
     ruff_command,
     ruff_env,
     ruff_is_missing,
+    run_command,
     sandboxed_command,
 )
 from mcpforge.security import check_security
@@ -52,6 +52,8 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
         return True, []
     except SyntaxError as e:
         return False, [f"SyntaxError at line {e.lineno}: {e.msg}"]
+    except (ValueError, RecursionError, MemoryError) as e:
+        return False, [f"Python cannot parse the code: {type(e).__name__} {e}".rstrip()]
 
 
 def check_lint(file_path: Path) -> list[str]:
@@ -241,31 +243,25 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
             logger.warning("uv sync blocked by package allowlist: %s", pkg_err)
             return pkg_err
 
+    env = {k: v for k, v in os.environ.items() if k not in _OTHER_PROJECT}
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "uv",
-            "sync",
-            cwd=output_dir.resolve(),
-            env={k: v for k, v in os.environ.items() if k not in _OTHER_PROJECT},
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        status, _, stderr = await run_command(
+            ["uv", "sync"], output_dir, timeout=120.0, env=env, own_group=False
         )
-    except OSError as exc:
-        return f"Dependency installation failed: {exc}"
-    try:
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-        if proc.returncode != 0:
-            msg = stderr.decode(errors="replace").strip()
-            if not msg:
-                msg = f"uv sync exited with status {proc.returncode}"
-            logger.warning("uv sync failed in %s: %s", output_dir, msg)
-            return f"Dependency installation failed: {msg}"
-        return None
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
         logger.warning("uv sync timed out after 120 seconds in %s", output_dir)
         return "Dependency installation timed out after 120 seconds"
+    except OSError as exc:
+        return f"Dependency installation failed: {exc}"
+    if status != 0:
+        msg = stderr.strip() or f"uv sync exited with status {status}"
+        logger.warning("uv sync failed in %s: %s", output_dir, msg)
+        return f"Dependency installation failed: {msg}"
+    return None
+
+
+_IMPORT_TIMEOUT = 30.0
+_TEST_TIMEOUT = 120.0
 
 
 async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
@@ -277,24 +273,14 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
     base_cmd = [str(_python(environment)), "-c", "from server import mcp"]
     cmd = sandboxed_command(base_cmd, output_dir)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=output_dir.resolve(),
-            env=_environment_variables(environment),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        status, _, stderr = await run_command(
+            cmd, output_dir, timeout=_IMPORT_TIMEOUT, env=_environment_variables(environment)
         )
+    except TimeoutError:
+        return False, f"Import check timed out after {_IMPORT_TIMEOUT:.0f} seconds"
     except OSError as exc:
         return False, f"Could not start {cmd[0]} for {environment}: {exc}"
-    try:
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
-        if proc.returncode == 0:
-            return True, ""
-        return False, stderr.decode(errors="replace").strip()
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return False, "Import check timed out after 30 seconds"
+    return (True, "") if status == 0 else (False, stderr.strip())
 
 
 NO_PYTEST = "pytest is not installed in the project's environment, so its tests did not run"
@@ -340,40 +326,32 @@ async def run_tests(output_dir: Path, environment: Path) -> tuple[bool, int, int
     base_cmd = [python, "-c", _RUN_PYTEST, "test_server.py", "-v", "--tb=short"]
     cmd = sandboxed_command(base_cmd, output_dir)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=output_dir.resolve(),
-            env=_environment_variables(environment),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+        env = _environment_variables(environment)
+        status, output, _ = await run_command(
+            cmd, output_dir, timeout=_TEST_TIMEOUT, env=env, merge=True
         )
+    except TimeoutError:
+        return False, 0, 0, f"Tests timed out after {_TEST_TIMEOUT:.0f} seconds"
     except OSError as exc:
         return False, 0, 0, f"Could not start {cmd[0]} for {environment}: {exc}"
-    try:
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-        output = stdout.decode(errors="replace")
-        if proc.returncode and not output.strip():
-            output = f"pytest exited with status {proc.returncode}"
-        if proc.returncode and output.strip().endswith("No module named pytest"):
-            output = (
-                f"{NO_PYTEST}. pytest is not installed in {environment} itself. "
-                "Add it to the project's "
-                "development dependencies and run `uv sync` in its folder, or install pytest "
-                "into that environment."
-            )
-        plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
-        summaries = re.findall(r"^(?:=+ )?(\d+ [^\n]+?) in [\d.]+s\b", plain_output, re.MULTILINE)
-        summary = summaries[-1] if summaries else ""
-        passed_match = re.search(r"(\d+) passed\b", summary)
-        failed_match = re.search(r"(\d+) failed\b", summary)
-        tests_passed_count = int(passed_match.group(1)) if passed_match else 0
-        tests_failed_count = int(failed_match.group(1)) if failed_match else 0
-        tests_run = tests_passed_count + tests_failed_count
-        return proc.returncode == 0, tests_run, tests_failed_count, output
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return False, 0, 0, "Tests timed out after 120 seconds"
+    if status and not output.strip():
+        output = f"pytest exited with status {status}"
+    if status and output.strip().endswith("No module named pytest"):
+        output = (
+            f"{NO_PYTEST}. pytest is not installed in {environment} itself. "
+            "Add it to the project's "
+            "development dependencies and run `uv sync` in its folder, or install pytest "
+            "into that environment."
+        )
+    plain_output = re.sub(r"\x1b\[[\d;]*m", "", output)
+    summaries = re.findall(r"^(?:=+ )?(\d+ [^\n]+?) in [\d.]+s\b", plain_output, re.MULTILINE)
+    summary = summaries[-1] if summaries else ""
+    passed_match = re.search(r"(\d+) passed\b", summary)
+    failed_match = re.search(r"(\d+) failed\b", summary)
+    tests_passed_count = int(passed_match.group(1)) if passed_match else 0
+    tests_failed_count = int(failed_match.group(1)) if failed_match else 0
+    tests_run = tests_passed_count + tests_failed_count
+    return status == 0, tests_run, tests_failed_count, output
 
 
 def check_plan_conformance(code: str, plan: ServerPlan) -> list[str]:
@@ -383,7 +361,7 @@ def check_plan_conformance(code: str, plan: ServerPlan) -> list[str]:
     """
     try:
         tree = ast.parse(code)
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []  # Syntax checking is handled elsewhere
 
     generated_tools: set[str] = set()
@@ -466,7 +444,9 @@ async def validate_server(
     try:
         code = server_py.read_text(encoding="utf-8")
         environment = None if skip_execution else project_environment(output_dir)
-    except (OSError, ValueError) as exc:
+    except UnicodeDecodeError as exc:
+        return ValidationNotRunResult(errors=[f"{server_py} is not UTF-8 text: {exc}"])
+    except (OSError, ValueError, RuntimeError) as exc:
         return ValidationNotRunResult(errors=[str(exc)])
     errors: list[str] = []
 

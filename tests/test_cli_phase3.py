@@ -246,7 +246,7 @@ class TestLanguageFlag:
                 "mcpforge.cli.generate_tests_ts",
                 new=AsyncMock(return_value="also not valid TypeScript"),
             ),
-            patch("asyncio.create_subprocess_exec") as mock_exec,
+            patch("mcpforge.sandbox.Popen") as mock_exec,
         ):
             result = runner.invoke(
                 cli,
@@ -282,7 +282,7 @@ class TestLanguageFlag:
             patch("mcpforge.cli.extract_plan", new=AsyncMock(return_value=_mock_plan())),
             patch("mcpforge.cli.generate_server_ts", new=AsyncMock(return_value="code")),
             patch("mcpforge.cli.generate_tests_ts", new=AsyncMock(return_value="tests")),
-            patch("asyncio.create_subprocess_exec") as mock_exec,
+            patch("mcpforge.sandbox.Popen") as mock_exec,
         ):
             result = runner.invoke(
                 cli,
