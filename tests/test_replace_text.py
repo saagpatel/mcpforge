@@ -47,7 +47,8 @@ def test_self_heal_stays_in_the_project(tmp_path: Path, command: str, swap: str)
 
     assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("server.py", "private")]
     assert result.exit_code == (swap == "folder"), result.output
-    assert ("is no longer the same" in result.output.replace("\n", " ")) == (swap == "folder")
+    # rich breaks lines anywhere in a long path, so compare without any space.
+    assert ("isnolongerthesame" in "".join(result.output.split())) == (swap == "folder")
     assert (project / "server.py").is_symlink() is False
 
 
@@ -87,6 +88,6 @@ async def test_update_does_not_read_outside(tmp_path, monkeypatch, linked, over_
             args = ["update", str(project), "change", "--yes"]
             result = await asyncio.to_thread(CliRunner().invoke, cli, args)
         assert result.exit_code == 1
-        assert f"{linked} leads out of" in " ".join(result.output.split())
+        assert f"{linked}leadsoutof" in "".join(result.output.split())
     assert client.mock_calls == []
     assert sorted(project.iterdir()) == before
