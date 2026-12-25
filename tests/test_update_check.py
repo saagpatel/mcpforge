@@ -47,6 +47,24 @@ finally:
         ("mcp.run(**options)", "mcp.run(**options)"),
         ("asyncio.run(mcp.run_async())", "asyncio.run(mcp.run_async(show_banner=False))"),
         ("other.run()", "other.run()"),
+        # a comment before the closing parenthesis that ends with a comma or an opening one
+        (
+            'mcp.run(\n        transport="http"  # http, not stdio,\n    )',
+            'mcp.run(\n        transport="http", show_banner=False  # http, not stdio,\n    )',
+        ),
+        (
+            "mcp.run(  # start (\n    )",
+            "mcp.run(  # start (\n    show_banner=False)",
+        ),
+        (
+            'mcp.run(\n        transport="http",  # the comma is there\n    )',
+            'mcp.run(\n        transport="http", show_banner=False  # the comma is there\n    )',
+        ),
+        # a character above that str.splitlines counts as a line end, and ast does not
+        (
+            'x = "a\\u2028b"\nmcp.run()',
+            'x = "a\\u2028b"\nmcp.run(show_banner=False)',
+        ),
     ],
 )
 def test_the_call_that_starts_the_server_gets_no_banner(call: str, expected: str) -> None:
