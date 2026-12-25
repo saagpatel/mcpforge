@@ -9,10 +9,37 @@ from mcpforge.prompts import load_prompt
 from mcpforge.utils import strip_code_fences
 
 
+def _read(path: Path) -> str | None:
+    """Read a file for the model, refusing one that lies outside its own folder."""
+    try:
+        file = open(path, encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    with file:
+        real = Path(os.path.realpath(path))
+        inside = real.is_relative_to(os.path.realpath(path.parent))
+        # The same file that was opened, in case a link changed in between.
+        if not inside or not os.path.samestat(os.fstat(file.fileno()), os.stat(real)):
+            raise ValueError(
+                f"{path} leads out of the project folder. "
+                "If it is a link, run the command on the real folder it points to."
+            )
+        return file.read()
+
+
+def read_project(output_dir: Path) -> tuple[str, str | None]:
+    """Return the code of server.py and, if there is one, of test_server.py."""
+    server_code = _read(output_dir / "server.py")
+    if server_code is None:
+        raise FileNotFoundError(f"No server.py found in {output_dir}")
+    return server_code, _read(output_dir / "test_server.py")
+
+
 async def update_server(
     output_dir: Path,
     request: str,
     client: AnthropicClient,
+    current: tuple[str, str | None] | None = None,
 ) -> tuple[str, str]:
     """Apply a natural-language modification request to an existing server.
 
@@ -20,21 +47,8 @@ async def update_server(
     if it exists, sends both to LLM with the modification request.
     Returns (updated_server_code, updated_test_code) — both with fences stripped.
     """
-    server_py = output_dir / "server.py"
-    if not server_py.exists():
-        raise FileNotFoundError(f"No server.py found in {output_dir}")
-
-    test_py = output_dir / "test_server.py"
-    for path in (server_py, test_py):
-        # What is read here goes to the model and into the .bak files.
-        if not Path(os.path.realpath(path)).is_relative_to(os.path.realpath(output_dir)):
-            raise ValueError(
-                f"{path} leads out of the project folder. "
-                "If it is a link, run the command on the real folder it points to."
-            )
-
-    server_code = server_py.read_text(encoding="utf-8")
-    test_code = test_py.read_text(encoding="utf-8") if test_py.exists() else ""
+    server_code, tests = current or read_project(output_dir)
+    test_code = tests or ""
 
     system_prompt = load_prompt("updater")
     user_message = json.dumps(
