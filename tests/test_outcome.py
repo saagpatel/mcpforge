@@ -29,6 +29,7 @@ def stopped(tmp_path: Path, monkeypatch) -> Path:
     (tmp_path / "pyproject.toml").write_text(project)
     (tmp_path / "server.py").write_text("import os\n\nmcp = 1\n")
     (tmp_path / "test_server.py").write_text("")
+    (tmp_path / "ruff.toml").write_text('lint.select = ["F401"]\n')
     monkeypatch.setattr("mcpforge.validator.check_import", AsyncMock(return_value=(True, "")))
     run_tests = AsyncMock(return_value=(False, 0, 0, OUTPUT))
     monkeypatch.setattr("mcpforge.validator.run_tests", run_tests)

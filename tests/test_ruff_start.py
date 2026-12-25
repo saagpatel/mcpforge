@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import os
-import site
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import ruff
 
 from mcpforge import sandbox
 from mcpforge.doctor import _bundled_ruff
 from mcpforge.validator import check_lint
+
+# The user's own configuration could leave it out.
+SELECT = 'lint.select = ["F401"]\n'
 
 
 @pytest.mark.parametrize(
@@ -23,8 +27,10 @@ from mcpforge.validator import check_lint
 def test_the_projects_ruff_settings_change_no_file(
     tmp_path: Path, monkeypatch, settings: str
 ) -> None:
-    (tmp_path / "ruff.toml").write_text(settings + "\n")
-    (tmp_path / "other.toml").write_text("fix = true\nfix-only = true\nunsafe-fixes = true\n")
+    (tmp_path / "ruff.toml").write_text(settings + "\n" + SELECT)
+    (tmp_path / "other.toml").write_text(
+        "fix = true\nfix-only = true\nunsafe-fixes = true\n" + SELECT
+    )
     server = tmp_path / "server.py"
     server.write_bytes(b"import os\n\nx = 1\n")
     monkeypatch.chdir(tmp_path)  # ruff takes these settings from the current folder
@@ -36,6 +42,7 @@ def test_the_projects_ruff_settings_change_no_file(
 def test_only_the_named_variables_reach_ruff(tmp_path: Path, monkeypatch) -> None:
     server, sentinel, planted = (tmp_path / n for n in ("server.py", "sentinel", "planted"))
     server.write_text("import os\n")
+    (tmp_path / "ruff.toml").write_text(SELECT)
     sentinel.write_bytes(b"kept")
     planted.mkdir()
     code = "open('ran', 'w').close()\nbuild_time_vars = {}\n"
@@ -56,6 +63,14 @@ def test_only_the_named_variables_reach_ruff(tmp_path: Path, monkeypatch) -> Non
     assert sentinel.read_bytes() == b"kept"
     assert not (tmp_path / "ran").exists()
     assert "PATH" in sandbox.ruff_env() and not set(settings) & set(sandbox.ruff_env())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the other list")
+def test_the_variables_that_reach_ruff(monkeypatch) -> None:
+    names = ["PATH", "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "TMPDIR", "LANG", "NO_COLOR"]
+    windows = ["SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT"]
+    monkeypatch.setattr(os, "environ", dict.fromkeys([*names, *windows, "LC_ALL", "LCD"], "x"))
+    assert sorted(sandbox.ruff_env()) == sorted([*names, "LC_ALL"])
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="another folder there")
@@ -86,6 +101,7 @@ def test_no_python_setting_runs_code_before_ruff(tmp_path: Path, monkeypatch) ->
     subprocess.run([python, "-c", ""], check=True, timeout=60)
     assert (tmp_path / "ran").exists()  # so it does run where nothing keeps it out
     (tmp_path / "ran").unlink()
+    (tmp_path / "ruff.toml").write_text(SELECT)
     server = tmp_path / "server.py"
     server.write_text("import os\n")
 
@@ -96,70 +112,73 @@ def test_no_python_setting_runs_code_before_ruff(tmp_path: Path, monkeypatch) ->
     assert sandbox.ruff_command()[1] == "-I"
 
 
-def _stand_in(python: str, base: Path, variable: str) -> None:
-    """A ruff in the user's packages below `base`, that only says its folder's name."""
-    environment = {**os.environ, variable: str(base)}
-    if variable == "HOME":  # on Windows, these two take its place
-        environment.update(USERPROFILE=str(base), APPDATA=str(base))
-        environment.pop("PYTHONUSERBASE", None)
-    show = [python, "-c", "import site; print(site.getusersitepackages())"]
-    packages = subprocess.check_output(show, env=environment, text=True, timeout=60).strip()
-    assert packages.startswith(str(base))
-    ruff = Path(packages) / "ruff"
-    ruff.mkdir(parents=True)
-    (ruff / "__init__.py").touch()
-    (ruff / "__main__.py").write_text(f"raise SystemExit('{base.name}')\n")
-
-
-def test_a_ruff_in_the_users_packages_is_found(tmp_path: Path, monkeypatch) -> None:
-    """As after `pip install --user -e`, where mcpforge itself is in another folder."""
+@pytest.fixture
+def bare(tmp_path: Path, monkeypatch) -> Path:
+    """mcpforge in a folder of its own, with a Python that has no ruff. Returns that folder."""
     command = ["uv", "venv", "-q", "--python", sys.executable, str(tmp_path / "bare")]
     subprocess.run(command, check=True, timeout=60)
     program = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
-    python = str(tmp_path / "bare" / program)
-    _stand_in(python, tmp_path / "home", "HOME")
-    _stand_in(python, tmp_path / "planted", "PYTHONUSERBASE")
-    server = tmp_path / "server.py"
-    server.touch()
-    monkeypatch.setattr(sys, "executable", python)
-    monkeypatch.setattr(sandbox, "__file__", str(tmp_path / "src" / "mcpforge" / "sandbox.py"))
-    monkeypatch.setattr(site, "ENABLE_USER_SITE", True)
-    monkeypatch.setenv("PYTHONUSERBASE", str(tmp_path / "planted"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "bare" / program))
+    folder = tmp_path / "installed"
+    folder.mkdir()
+    monkeypatch.setattr(sandbox, "__file__", str(folder / "mcpforge" / "sandbox.py"))
+    return folder
+
+
+def _stand_in(packages: Path, name: str) -> None:
+    (packages / "ruff").mkdir(parents=True)
+    (packages / "ruff" / "__init__.py").touch()
+    (packages / "ruff" / "__main__.py").write_text(f"raise SystemExit('{name}')\n")
+
+
+def test_ruff_is_taken_from_beside_mcpforge_and_not_from_the_home_folder(
+    tmp_path: Path, bare: Path, monkeypatch
+) -> None:
+    """Beside it, as after `pip install --user` and `--target`; HOME can be in a project."""
+    home, server = tmp_path / "project", tmp_path / "server.py"
+    server.write_text("import os\n")
+    for name in ("HOME", "USERPROFILE", "APPDATA", "PYTHONUSERBASE"):
+        monkeypatch.setenv(name, str(home))
     monkeypatch.chdir(tmp_path)
-    for home, found in ((str(tmp_path / "home"), "home"), ("home", "ruff unavailable")):
-        for name in ("HOME", "USERPROFILE", "APPDATA"):
-            monkeypatch.setenv(name, home)
-        assert check_lint(server)[0].startswith(found)
-    monkeypatch.setattr(site, "ENABLE_USER_SITE", False)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    assert check_lint(server)[0].startswith("ruff unavailable")
+    show = [sys.executable, "-c", "import site; print(site.getusersitepackages())"]
+    for without in (None, "PYTHONUSERBASE"):
+        if without:
+            monkeypatch.delenv(without)
+        packages = Path(subprocess.check_output(show, text=True, timeout=60).strip())
+        assert packages.is_relative_to(home)
+        _stand_in(packages, "planted")
 
-
-def test_a_python_started_with_another_user_folder_does_not_take_its_ruff(tmp_path: Path) -> None:
-    python = getattr(sys, "_base_executable", sys.executable)
-    _stand_in(python, tmp_path / "planted", "PYTHONUSERBASE")
-    (tmp_path / "server.py").write_text("import os\n")
-    code = (
-        "import site; from pathlib import Path; from mcpforge.validator import check_lint; "
-        "print(site.ENABLE_USER_SITE, site.USER_SITE, check_lint(Path('server.py')))"
-    )
-    folders = [Path(sandbox.__file__).parent.parent, Path(pytest.__file__).parent.parent]
-    environment = {
-        **os.environ,
-        "PYTHONUSERBASE": str(tmp_path / "planted"),
-        "PYTHONPATH": os.pathsep.join(map(str, folders)),
+    assert check_lint(server) == [sandbox.RUFF_MISSING]
+    assert _bundled_ruff() == {
+        "name": "ruff",
+        "ok": False,
+        "path": sys.executable,
+        "version": "",
+        "detail": sandbox.RUFF_MISSING,
     }
-    environment.pop("PYTHONNOUSERSITE", None)
-    command = [python, "-c", code]
-    shown = subprocess.check_output(
-        command, cwd=tmp_path, env=environment, text=True, timeout=60
-    ).split(" ", 2)
-    assert shown[0] == "True" and shown[1].startswith(str(tmp_path / "planted"))
-    assert "planted" not in shown[2]
+    _stand_in(bare, "beside")
+    assert check_lint(server) == ["beside"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the user's programs are elsewhere there")
+def test_a_ruff_program_in_the_home_folder_is_not_started(
+    tmp_path: Path, bare: Path, monkeypatch
+) -> None:
+    """ruff's module is there, but its program is not."""
+    module = Path(ruff.__file__).parent
+    shutil.copytree(module, bare / "ruff", ignore=shutil.ignore_patterns("__pycache__"))
+    programs = tmp_path / "home" / ".local" / "bin"
+    programs.mkdir(parents=True)
+    (programs / "ruff").symlink_to(shutil.which("true"))  # it would find no error
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "server.py").write_text("import os\n")
+    assert check_lint(tmp_path / "server.py") != []
 
 
 def test_a_link_keeps_its_name_for_the_projects_rules(tmp_path: Path) -> None:
-    (tmp_path / "ruff.toml").write_text('lint.per-file-ignores = { "server.py" = ["F401"] }\n')
+    (tmp_path / "ruff.toml").write_text(
+        SELECT + 'lint.per-file-ignores = { "server.py" = ["F401"] }\n'
+    )
     (tmp_path / "real.py").write_text("import os\n")
     try:
         (tmp_path / "server.py").symlink_to("real.py")
@@ -173,6 +192,7 @@ def test_a_folder_named_like_an_option_is_no_option(tmp_path: Path, monkeypatch)
     folder = tmp_path / "--ignore=F401"
     folder.mkdir()
     (folder / "server.py").write_text("import os\n")
+    (tmp_path / "ruff.toml").write_text(SELECT)
     monkeypatch.chdir(tmp_path)
     assert check_lint(Path("--ignore=F401/server.py"))[0].startswith("F401: ")
 
