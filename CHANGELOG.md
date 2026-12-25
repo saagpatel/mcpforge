@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
   set. The import check and the tests ignore the two as well.
 - `validate` says so when a test run fails without a failed test, and shows the end of the
-  output. A Vitest that fails without a message no longer counts as a success. The MCP
-  server's `validate` returns `errors` and `test_output` when validation ran.
+  output. A Vitest that fails without a message no longer counts as a success. With `--json`
+  the output is in `test_output`. The MCP server's `validate` says it with the one fixed
+  sentence and returns no output.
 - The command line prints names, paths and messages as they are. Square brackets in them
   could end it with an error of its own, and control characters reached the terminal.
   Not covered: Unicode line separators and bidirectional marks are printed unchanged, and

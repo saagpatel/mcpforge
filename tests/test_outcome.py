@@ -36,11 +36,11 @@ def stopped(tmp_path: Path, monkeypatch) -> Path:
     return tmp_path
 
 
-async def test_the_caller_sees_the_output(stopped: Path) -> None:
+async def test_the_user_sees_the_output_and_the_mcp_caller_does_not(stopped: Path) -> None:
     assert await uv_sync(stopped) is None
     result = await validate(str(stopped))
-    assert result["errors"][-1] == NO_FAILED_TEST and result["lint_errors"]
-    assert result["test_output"] == OUTPUT
+    assert result["errors"] == [NO_FAILED_TEST] and result["lint_errors"]
+    assert "test_output" not in result and "hunter2" not in str(result)  # the caller is a model
 
     for option in (["--json"], []):
         console = Console(width=500, record=True)
@@ -103,8 +103,8 @@ async def test_a_run_that_fails_without_a_failed_test(
         result = await validate(str(tmp_path))
         run = await asyncio.to_thread(CliRunner().invoke, cli, ["validate", str(tmp_path)])
     without = "failed" not in output
-    assert result["valid"] is False and result["test_output"] == output
-    assert (NO_FAILED_TEST in result["errors"]) is without
+    assert result["valid"] is False and "test_output" not in result
+    assert (result.get("errors") == [NO_FAILED_TEST]) is without
     assert run.exit_code == 1 and (output.split("\n")[-1].strip() in run.output) is without
 
 
@@ -130,7 +130,7 @@ async def test_vitest_that_stops_early_is_reported(tmp_path: Path, monkeypatch) 
     ):
         result = await validate(str(tmp_path))
     assert (result["valid"], result["errors"]) == (False, [NO_FAILED_TEST])
-    assert result["test_output"] == OUTPUT
+    assert "test_output" not in result
 
 
 def test_only_the_end_of_a_long_output_is_shown() -> None:

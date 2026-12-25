@@ -11,7 +11,7 @@ from mcpforge.doctor import run_doctor
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
-from mcpforge.models import ValidationNotRunResult
+from mcpforge.models import NO_FAILED_TEST, ValidationNotRunResult
 from mcpforge.openapi import load_spec, parse_openapi
 from mcpforge.planner import extract_plan
 from mcpforge.profiles import (
@@ -303,13 +303,14 @@ async def validate(server_path: str) -> dict:
         "lint_errors": result.lint_errors,
         "tests_run": result.tests_run,
         "tests_failed": result.tests_failed,
-        "errors": result.errors,
-        "test_output": result.failed_output,
     }
+    # Raw output of programs stays out of here: the caller is usually a model.
     if isinstance(result, ValidationNotRunResult):
-        response.update(validation_mode="not_run", tests_status="not_run")
+        response.update(validation_mode="not_run", tests_status="not_run", errors=result.errors)
     elif NO_PYTEST in result.errors:
         response["errors"] = [NO_PYTEST]
+    elif NO_FAILED_TEST in result.errors:
+        response["errors"] = [NO_FAILED_TEST]
     return response
 
 

@@ -14,9 +14,9 @@ from unittest.mock import patch
 import pytest
 
 from mcpforge import sandbox
-from mcpforge.mcp_server import validate
+from mcpforge.mcp_server import _validation_passed, validate
 from mcpforge.models import NO_FAILED_TEST
-from mcpforge.validator import uv_sync
+from mcpforge.validator import _OWN_PYTEST, uv_sync, validate_server
 
 TABLE = '[project]\nname = "x"\nversion = "0"\nrequires-python = ">=3.12"\n'
 
@@ -44,10 +44,10 @@ async def test_uv_works_on_the_project_that_was_named(project: Path, monkeypatch
 
     assert await uv_sync(project) is None
     with patch("mcpforge.validator.check_security", return_value=[]):
-        result = await validate(str(project))
+        result = await validate_server(project)
 
     assert [path.parent for path in project.parent.rglob("pyvenv.cfg")] == [project / ".venv"]
-    assert result["errors"][-1] == str(project / ".venv")
+    assert result.errors[-1] == str(project / ".venv")
 
     (project / "server.py").write_text("mcp = 1\n")
     start, launches = asyncio.create_subprocess_exec, []
@@ -58,7 +58,7 @@ async def test_uv_works_on_the_project_that_was_named(project: Path, monkeypatch
 
     with patch("asyncio.create_subprocess_exec", record):
         assert (await validate(str(project)))["import_ok"] is True
-    assert len(launches) == 2 and "pytest" in launches[1][0]
+    assert len(launches) == 2 and _OWN_PYTEST in launches[1][0]
     for _, variables in launches:
         assert not {"UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"} & set(variables)
 
@@ -73,7 +73,7 @@ async def test_a_test_launch_that_is_refused_is_reported(project: Path) -> None:
         result = await validate(str(project))
 
     assert (result["import_ok"], result["valid"], result["tests_run"]) == (True, False, 0)
-    assert "sandbox_apply: not permitted" in result["test_output"]
+    assert "test_output" not in result
     assert result["errors"] == [NO_FAILED_TEST]
 
 
@@ -92,11 +92,11 @@ async def test_only_the_systems_sandbox_exec_starts(
         monkeypatch.setattr(sandbox, "_SANDBOX_EXEC", launcher)
 
     with patch("mcpforge.validator.check_security", return_value=[]):
-        result = await validate(str(project))
+        result = await validate_server(project)
 
-    assert result["import_ok"] is (project / "ran").exists() is system
-    assert result["valid"] is False
-    assert any(f"Could not start {launcher}" in error for error in result["errors"]) is not system
+    assert result.import_ok is (project / "ran").exists() is system
+    assert _validation_passed(result) is False
+    assert any(f"Could not start {launcher}" in error for error in result.errors) is not system
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="needs a Mac")
