@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.1] - 2026-12-25
 
+The first published release after 0.3.4. It contains everything listed under 0.4.0
+and the fix below.
+
 ### Security
 
 - A `.env` file in the current folder could make `mcpforge-server` and
@@ -28,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     uses HTTP takes its host and port from there.
 
 ## [0.4.0] - 2026-12-24
+
+Tagged, but never published to PyPI: the `.env` problem described under 0.4.1 was found
+before the upload. Use 0.4.1.
 
 This release collects six months of work since 0.3.4. For installers, the main
 change is that new servers and every bundled example now ask for
