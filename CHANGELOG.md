@@ -34,9 +34,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also when the operation held the event loop. A stream whose items are always ready stops
   at its deadline and can be cancelled.
 - An error while a stream is closed no longer replaces the failure that came first.
+- `uv sync` installs the project you name, also when `UV_PROJECT` or `UV_WORKING_DIR` is
+  set. The import check and the tests ignore the two as well.
+- `validate` says so when a test run fails without a failed test, and shows the end of the
+  output. A Vitest that fails without a message no longer counts as a success. With `--json`
+  the output is in `test_output`. The MCP server's `validate` says it with one fixed sentence
+  and returns no output.
+- The command line prints names, paths and messages as they are. Square brackets in them
+  could end it with an error of its own, and control characters reached the terminal.
+  Not covered: Unicode line separators and bidirectional marks are printed unchanged, and
+  Rich's own `Text` objects lose a few control characters (bell, backspace) before the
+  filter sees them. Python's own report of an unexpected error is not covered either.
 
 ### Security
 
+- Quotes in a project's folder name can't add rules to the macOS sandbox. `sandbox-exec`
+  is started by its full path, and a step whose sandbox can't start is reported as failed.
 - `generate --force`, `init --force` and `contracts pagination-example --force` stop too if a
   file they would write, or a folder on the way to it, is a link.
 - Self-heal sends less to the model provider when a server can't be imported: the
