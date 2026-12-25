@@ -3,6 +3,7 @@
 import asyncio
 import importlib.resources
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from mcpforge.doctor import run_doctor
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
+from mcpforge.labels import add_read_only_annotations, find_label_conflicts, label_plan
 from mcpforge.models import ServerPlan, ToolDef, ValidationNotRunResult, ValidationResult
 from mcpforge.openapi import load_spec, parse_openapi
 from mcpforge.openrouter_client import OPENROUTER_DISCLAIMER
@@ -176,6 +178,16 @@ def _validation_passed(result: ValidationResult) -> bool:
     return result.is_valid and result.tests_ok
 
 
+def _warn_label_conflicts(sources: Iterable[str]) -> None:
+    """Name every tool that is labelled read only but whose code appears to write."""
+    for source in sources:
+        for tool_name, reason in find_label_conflicts(source):
+            console.print(
+                f"[yellow]Label mismatch:[/yellow] {tool_name} is labelled read only but {reason}. "
+                "Fix the code or remove the label."
+            )
+
+
 async def _run_generate(
     description: str,
     output: str | None,
@@ -237,6 +249,8 @@ async def _run_generate(
             middleware_profiles=middleware_profiles,
         )
 
+    if language == "python":
+        label_plan(plan)
     _display_plan(plan)
 
     # Interactive refinement loop
@@ -312,6 +326,10 @@ async def _run_generate(
                 test_code = await generate_tests(plan, files.get("server.py", ""), client)
                 progress.remove_task(task)
 
+            files = {
+                name: add_read_only_annotations(text, plan) if name.endswith(".py") else text
+                for name, text in files.items()
+            }
             output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
             write_server_multi(plan, files, test_code, output_path, force=force)
             console.print(f"[dim]Written to {output_path} ({len(files)} files)[/dim]")
@@ -321,6 +339,7 @@ async def _run_generate(
             conformance_warnings = check_plan_conformance(main_code, plan)
             for warning in conformance_warnings:
                 console.print(f"[yellow]Warning:[/yellow] {warning}")
+            _warn_label_conflicts(files.values())
 
             with Progress(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
@@ -394,6 +413,7 @@ async def _run_generate(
                 progress.remove_task(task)
 
         # Stage 3: Write files
+        server_code = add_read_only_annotations(server_code, plan)
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server(plan, server_code, test_code, output_path, force=force)
         console.print(f"[dim]Written to {output_path}[/dim]")
@@ -402,6 +422,7 @@ async def _run_generate(
         conformance_warnings = check_plan_conformance(server_code, plan)
         for warning in conformance_warnings:
             console.print(f"[yellow]Warning:[/yellow] {warning}")
+        _warn_label_conflicts([server_code])
 
         # Stage 4: Sync + Validate
         with Progress(

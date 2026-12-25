@@ -34,7 +34,9 @@ The code runs on FastMCP 4 (MCP SDK 2). Never write these; a static check reject
 
 - `server.py` is the entry point — creates the FastMCP instance and imports tools from submodules
 - Group related tools into the same file (aim for 3-6 tools per file)
-- Tool files should export their functions and decorate them with `@mcp.tool` via the imported mcp instance
+- Tool files should export their functions and decorate them with `@mcp.tool` via the imported mcp instance.
+  A tool whose plan has `"read_only_hint": true` uses
+  `@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False})` and must not write anything.
 - If the plan includes resources, register read-only `@mcp.resource("...")`
   functions with names matching the plan. Resources must return `str`, `bytes`,
   or a list of MCP resource content objects. Serialize structured data with

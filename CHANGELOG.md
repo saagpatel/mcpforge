@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Tools that only read now get `readOnlyHint` in the plan, the prompts and the generated code, and
+  `generate` prints a "Label mismatch" line naming any tool that is labelled read only but whose
+  code appears to write.
+
 ## [0.5.0] - Unreleased
 
 Generated servers and every bundled example now run on FastMCP 4 (MCP SDK 2).

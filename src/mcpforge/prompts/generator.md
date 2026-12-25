@@ -75,7 +75,10 @@ if __name__ == "__main__":
    `fastmcp` is third-party, so do not place a blank line between `httpx`/other packages
    and `from fastmcp import FastMCP`. Use isort order within each group.
 3. **Server init**: `mcp = FastMCP("Name")` — use the exact `name` from the plan.
-4. **Tool decorator**: `@mcp.tool` — no parentheses.
+4. **Tool decorator**: `@mcp.tool` — no parentheses. Exception: a tool whose plan has
+   `"read_only_hint": true` uses
+   `@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False})`, and its body must
+   not write files, logs, caches or databases, or send state-changing requests.
 5. **Async tools**: All tools must be `async def`.
 6. **Type annotations**: Every parameter and return type annotated. Use Python 3.12+ syntax:
    `str | None` not `Optional[str]`, `list[str]` not `List[str]`.
