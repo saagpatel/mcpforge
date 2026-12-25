@@ -155,11 +155,11 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
 
 
 # `uv run pytest` takes a pytest from PATH if the project's environment has none. This runs only
-# the command that is installed beside the environment's Python.
+# the command in the folder where the environment's Python has its commands.
 _OWN_PYTEST = """\
-import os, subprocess, sys
+import os, subprocess, sys, sysconfig
 name = "pytest.exe" if os.name == "nt" else "pytest"
-own = os.path.join(os.path.dirname(sys.executable), name)
+own = os.path.join(sysconfig.get_path("scripts"), name)
 if not os.path.isfile(own):
     sys.exit("pytest is not installed in the project's environment")
 sys.exit(subprocess.call([own, *sys.argv[1:]]))
