@@ -16,7 +16,9 @@ from mcpforge.mcp_server import mcp
 def test_readme_uses_current_mcpaudit_package_and_registry_boundary() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
 
-    assert "uvx --from mcp-audits mcp-audit scan" in readme
+    assert "uvx --from mcp-audits mcp-audit check --config ./mcp.json" in readme
+    assert "mcp-audit scan" not in readme
+    assert "starts every server listed in the config" in readme
     assert "mcp-permission-audit" not in readme
     assert "server.json" in readme
     assert "io.github.saagpatel/mcpforge" in readme

@@ -82,14 +82,20 @@ mcpforge has a sibling: **[mcp-audit](https://github.com/saagpatel/MCPAudit)** (
 | Stage | Tool | What it does |
 |-------|------|--------------|
 | **Build** | `mcpforge` | Generate a complete, tested MCP server from one sentence. |
-| **Audit** | `mcp-audit` | Scan every MCP server wired into your machine and risk-score what each one can reach. |
+| **Audit** | `mcp-audit` | Review the MCP servers in a config file and risk-score what each one can reach. |
 
 ```bash
 # build
 mcpforge generate "A weather server that returns today's forecast for a city" -o weather-server
 
-# audit everything your agents can reach (read-only, no install needed)
-uvx --from mcp-audits mcp-audit scan --ssrf-check
+# audit the servers listed in one config file (connects to nothing, no install needed)
+uvx --from mcp-audits mcp-audit check --config ./mcp.json
+```
+
+That safe form reads the file and starts no server. To also connect and check what each server exposes, add `--connect-all --ssrf-check`. The connecting form starts every server listed in the config, so run it only on a config you trust:
+
+```bash
+uvx --from mcp-audits mcp-audit check --config ./mcp.json --connect-all --ssrf-check
 ```
 
 <!-- Record the build+audit GIF (`vhs docs/assets/build-then-audit.tape`), then uncomment the line below: -->
