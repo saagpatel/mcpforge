@@ -75,6 +75,8 @@ under 0.4.0, without two unfinished parts (see Removed).
   longer takes `temperature`. Generating with the default model then stopped with a
   `TypeError`. mcpforge now asks for `anthropic` below 1, and for `openai` below 4.
   0.3.4 has the same problem: `pip install "anthropic<1"` in its environment helps there.
+- Validation runs a project's tests with the project's own `pytest`. If the project had none,
+  another `pytest` on your `PATH` could run instead and report success.
 - A `ruff` that fails without a message is reported instead of counting as a clean file.
 - A project's ruff settings `fix` and `fix-only` no longer change `server.py` during lint.
 
