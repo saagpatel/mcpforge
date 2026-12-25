@@ -47,11 +47,11 @@ def test_self_heal_stays_in_the_project(tmp_path: Path, command: str) -> None:
     assert (project / "server.py").is_symlink() is False
 
 
-@pytest.mark.parametrize("during_the_call", [False, True])
 @pytest.mark.parametrize("over_mcp", [False, True])
-@pytest.mark.parametrize("linked", ["server.py", "test_server.py"])
-async def test_update_and_a_link_out_of_the_project(
-    tmp_path, monkeypatch, linked, over_mcp, during_the_call
+@pytest.mark.parametrize("name", ["server.py", "test_server.py"])
+@pytest.mark.parametrize("case", ["link before", "link meanwhile", "edit meanwhile", "nothing"])
+async def test_update_writes_only_over_what_the_model_saw(
+    tmp_path, monkeypatch, name, over_mcp, case
 ) -> None:
     monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
     project, client, outside = tmp_path / "project", AsyncMock(), tmp_path / "outside"
@@ -61,16 +61,22 @@ async def test_update_and_a_link_out_of_the_project(
     for file in files:
         file.write_text("original")
         file.chmod(0o640)
+        Path(f"{file}.bak").symlink_to(outside)
 
-    async def link(**_: object) -> str:
-        for name in (linked, f"{linked}.bak"):
-            (project / name).unlink(missing_ok=True)
-            (project / name).symlink_to(outside)
+    def link() -> None:
+        (project / name).unlink()
+        (project / name).symlink_to(outside)
+
+    async def answer(**_: object) -> str:
+        if case == "link meanwhile":
+            link()
+        elif case == "edit meanwhile":
+            (project / name).write_text("my edit")
         return '{"server_code": "new", "test_code": "new"}'
 
-    client.generate.side_effect = link
-    if not during_the_call:
-        await link()
+    client.generate.side_effect = answer
+    if case == "link before":
+        link()
     module, factory = ("mcp_server", "_get_client") if over_mcp else ("cli", "_create_cli_client")
     with (
         patch(f"mcpforge.{module}.{factory}", return_value=client),
@@ -87,13 +93,19 @@ async def test_update_and_a_link_out_of_the_project(
 
     assert outside.read_text() == "made-up text"
     assert "made-up text" not in str(client.mock_calls)
-    if not during_the_call:
-        # The terminal breaks lines anywhere in a long path, so compare without any space.
-        assert f"{linked}leadsoutof" in "".join(message.split())
-        assert client.mock_calls == []
+    assert bool(client.mock_calls) == (case != "link before")
+    if case == "nothing":
+        assert [file.read_text() for file in files] == ["new", "new"]
+        assert {file.stat().st_mode & 0o777 for file in files} == {0o640}
+        if not over_mcp:
+            backups = [Path(f"{file}.bak") for file in files]
+            assert [file.read_text() for file in backups] == ["original", "original"]
+            assert not any(file.is_symlink() for file in backups)
         return
-    assert [file.read_text() for file in files] == ["new", "new"]
-    assert not any(file.is_symlink() for file in files)
-    assert {file.stat().st_mode & 0o777 for file in files if file.name != linked} == {0o640}
-    if not over_mcp:
-        assert [Path(f"{file}.bak").read_text() for file in files] == ["original", "original"]
+    # Nothing was written: neither the two files nor a backup.
+    assert all(Path(f"{file}.bak").is_symlink() for file in files)
+    kept = {"original", "my edit" if case == "edit meanwhile" else "made-up text"}
+    assert {file.read_text() for file in files} == kept
+    # The terminal breaks lines anywhere in a long path, so compare without any space.
+    expected = "Nothingwaswritten" if case == "edit meanwhile" else f"{name}leadsoutof"
+    assert expected in "".join(message.split())

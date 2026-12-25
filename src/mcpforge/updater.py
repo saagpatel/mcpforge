@@ -86,4 +86,9 @@ async def update_server(
         updated_tests.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise ValueError("Invalid provider response: code must be valid UTF-8") from exc
+    if read_project(output_dir) != (server_code, tests):
+        raise ValueError(
+            "server.py or test_server.py changed while the model was answering. "
+            "Nothing was written. Run the update again."
+        )
     return updated_server, updated_tests
