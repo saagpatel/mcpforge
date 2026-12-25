@@ -1,7 +1,15 @@
-"""Read-only inspection helpers for generated mcpforge servers."""
+"""Read-only inspection helpers for generated mcpforge servers.
+
+Python tool inspection flags each name or string literal equal to tool or add_tool,
+except enumerated decorator attributes and AST attribute targets being stored or deleted.
+Lookups built without either token, such as "to" + "ol", are outside its scope.
+"""
 
 import ast
 import re
+import tokenize
+from collections.abc import Iterator
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -19,30 +27,139 @@ def _match_names(pattern: str, text: str) -> list[str]:
     return sorted(set(re.findall(pattern, text, flags=re.MULTILINE)))
 
 
-def _tool_name(arguments: str, function: str) -> str:
-    """Read a literal positional or keyword tool name from this decorator."""
-    try:
-        call = ast.parse(f"tool{arguments}", mode="eval").body
-    except (SyntaxError, ValueError):
-        return function
-    if isinstance(call, ast.Call):
-        name = next((kw.value for kw in call.keywords if kw.arg in {"name", "name_or_fn"}), None)
-        if name is None and call.args:
-            name = call.args[0]
-        # FastMCP falls back to the function's name for an empty string, as it does for no name.
-        if isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value:
-            return name.value
-    return function
+_NAME_ARGUMENTS = ("name", "name_or_fn")
 
 
-def _python_tool_names(code: str) -> list[str]:
-    # A called decorator may continue over indented lines before its closing parenthesis.
+def _registered_name(decorator: ast.expr, function: str) -> tuple[str, bool]:
+    """The tool name this decorator registers, and whether that is certain.
+
+    FastMCP uses the function's name when no name, None or an empty string is given."""
+    if not isinstance(decorator, ast.Call):
+        return function, True
+    given: list[ast.expr] = decorator.args[:1]
+    given += [kw.value for kw in decorator.keywords if kw.arg in _NAME_ARGUMENTS]
+    for unpacked in (kw.value for kw in decorator.keywords if kw.arg is None):
+        if not isinstance(unpacked, ast.Dict):
+            return function, False  # **options may hold a name
+        for key, value in zip(unpacked.keys, unpacked.values, strict=True):
+            if not isinstance(key, ast.Constant):
+                return function, False  # a computed key, or another mapping inside
+            if key.value in _NAME_ARGUMENTS:
+                given.append(value)
+    if not given:
+        return function, True
+    name = given[0]
+    if len(given) > 1 or not isinstance(name, ast.Constant):
+        return function, False
+    if name.value is None or name.value == "":
+        return function, True
+    return (name.value, True) if isinstance(name.value, str) else (function, False)
+
+
+def _decorated_tools(
+    tree: ast.Module,
+) -> tuple[set[str], set[tuple[int, int]], list[str]]:
+    names: set[str] = set()
+    dynamic: list[str] = []
+    exempt_attributes = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del))
+    ]
+    statements = tree.body.copy()
+    while statements:
+        node = statements.pop()
+        if isinstance(node, ast.ClassDef):
+            statements.extend(node.body)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for decorator in node.decorator_list:
+                target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                if isinstance(target, ast.Attribute) and target.attr == "tool":
+                    name, certain = _registered_name(decorator, node.name)
+                    names.add(name)
+                    exempt_attributes.append(target)
+                    if not certain:
+                        dynamic.append(
+                            f"Line {decorator.lineno}: the registered name of {node.name!r} cannot "
+                            "be read from the source, so it may differ from the function name"
+                        )
+
+    return (
+        names,
+        {
+            (attr.end_lineno, attr.end_col_offset)
+            for attr in exempt_attributes
+            if attr.end_lineno is not None and attr.end_col_offset is not None
+        },
+        sorted(dynamic),
+    )
+
+
+def _fallback_tools(code: str) -> tuple[set[str], set[tuple[int, int]]]:
+    # The legacy pattern recognizes standalone @mcp.tool declarations.
     pattern = (
         r"^@mcp\.tool[ \t]*(\((?:.*\n(?=[ \t)\n]))*.*\))?[ \t]*(?:#.*)?\s*\n"
         r"(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)"
     )
-    matches = re.findall(pattern, code, re.MULTILINE)
-    return sorted({_tool_name(args, function) if args else function for args, function in matches})
+    names: set[str] = set()
+    exempt: set[tuple[int, int]] = set()
+    line, previous = 1, 0
+    for match in re.finditer(pattern, code, re.MULTILINE):
+        arguments, name = match.groups()
+        if arguments:
+            try:
+                decorator = ast.parse(f"tool{arguments}", mode="eval").body
+            except (SyntaxError, ValueError):
+                pass  # The function name is still recognizable.
+            else:
+                name, _ = _registered_name(decorator, name)
+        names.add(name)
+        line += code.count("\n", previous, match.start())
+        previous = match.start()
+        exempt.add((line, len("@mcp.tool")))
+    return names, exempt
+
+
+def _token_issues(code: str, exempt: set[tuple[int, int]]) -> Iterator[str]:
+    for token in tokenize.generate_tokens(StringIO(code).readline):
+        if token.type == tokenize.STRING:
+            try:
+                value = ast.literal_eval(token.string)
+            except (ValueError, SyntaxError):
+                continue
+        elif token.type == tokenize.NAME:
+            value = token.string
+        else:
+            continue
+        if value in ("tool", "add_tool"):
+            # AST columns count UTF-8 bytes. Token columns count characters.
+            if token.type == tokenize.NAME:
+                line, column = token.end
+                if (line, len(token.line[:column].encode("utf-8"))) in exempt:
+                    continue
+            yield f"Line {token.start[0]}: {value!r} could reference a tool registration"
+
+
+def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
+    file_issue = None
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        location = f" on line {exc.lineno}" if exc.lineno else ""
+        file_issue = f"Syntax error{location}: {exc.msg}"
+        names, exempt = _fallback_tools(code)
+        dynamic: list[str] = []
+    else:
+        names, exempt, dynamic = _decorated_tools(tree)
+
+    reasons: list[str] = list(dynamic)
+    try:
+        reasons.extend(_token_issues(code, exempt))
+    except (tokenize.TokenError, SyntaxError) as exc:
+        file_issue = file_issue or f"Cannot tokenize Python source: {exc}"
+    if file_issue:
+        reasons.insert(0, file_issue)
+    return sorted(names), reasons
 
 
 def _env_vars_from_text(text: str) -> list[str]:
@@ -83,10 +200,10 @@ def inspect_server(path: Path) -> dict[str, Any]:
     pyproject = root / "pyproject.toml"
     language = "unknown"
     code = ""
+    tool_issues: list[str] = []
 
     if server_py.exists():
         language = "python"
-        code = _read_text(server_py)
         required_files = [
             "server.py",
             "test_server.py",
@@ -118,8 +235,16 @@ def inspect_server(path: Path) -> dict[str, Any]:
     if server_py.exists() or server_ts.exists():
         missing_files = [rel for rel in missing_files if rel != "server.py or src/server.ts"]
 
+    tools: list[str]
     if language == "python":
-        tools = _python_tool_names(code)
+        try:
+            with tokenize.open(server_py) as source:
+                code = source.read()
+        except (OSError, UnicodeError, LookupError, SyntaxError) as exc:
+            tools = []
+            tool_issues = [f"Cannot read Python source: {exc}"]
+        else:
+            tools, tool_issues = _python_tool_names(code)
         resources = _match_names(
             r"^@mcp\.resource\([^\n]*\)\s*\n(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)",
             code,
@@ -169,7 +294,7 @@ def inspect_server(path: Path) -> dict[str, Any]:
         and has_remote_checklist
     )
 
-    return {
+    result = {
         "path": str(root),
         "exists": root.exists(),
         "name": name,
@@ -202,3 +327,6 @@ def inspect_server(path: Path) -> dict[str, Any]:
         "missing_files": missing_files,
         "validation_ready": bool(root.exists() and language != "unknown" and not missing_files),
     }
+    if language == "python":
+        result["uncertain"] = [{"file": server_py.name, "reason": reason} for reason in tool_issues]
+    return result
