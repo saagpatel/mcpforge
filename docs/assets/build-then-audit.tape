@@ -30,7 +30,6 @@ Hide
 Type "export PS1='$ '" Enter
 Type "cd $(mktemp -d)" Enter
 Type "rm -rf weather-server" Enter
-Type `printf '{"mcpServers":{"weather":{"command":"uv","args":["run","weather-server/server.py"]}}}' > mcp.json` Enter
 Type "clear" Enter
 Show
 
