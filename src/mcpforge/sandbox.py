@@ -5,8 +5,12 @@ run generated code without sandboxing. Controlled by environment:
   MCPFORGE_NO_SANDBOX=1  — disable all sandboxing (for CI or non-macOS)
 """
 
+import base64
 import csv
+import functools
+import hashlib
 import os
+import re
 import shutil
 import sys
 import sysconfig
@@ -69,57 +73,105 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     return ["/usr/bin/sandbox-exec", "-D", folder, "-p", _build_seatbelt_profile(), *cmd]
 
 
-def _program_folders(project: Path | None) -> list[str]:
-    """The PATH folders that no project can fill: absolute ones, outside `project`.
+# What uv, npm and the tools they start look up in PATH by themselves.
+_LOOKED_UP = re.compile(
+    r"(uvx?|node|npm|npx|(python|pypy|graalpy)[\d.]*|git|ssh|keyring|env|sh|bash|cmd|powershell"
+    r"|make|cc|c\+\+|gcc|g\+\+|clang|clang\+\+|ld|ar|xcrun)(\.(exe|com|cmd|bat|ps1))?",
+    re.IGNORECASE,
+)
 
-    A relative or empty entry means the working folder, which often is the project."""
-    root = project.resolve() if project else None
-    return [
-        entry
-        for entry in os.environ.get("PATH", os.defpath).split(os.pathsep)
-        if Path(entry).is_absolute() and not (root and Path(entry).resolve().is_relative_to(root))
-    ]
+
+def _leads_into(path: str, project: Path | None) -> bool:
+    """Whether the way to `path`, links included, passes through the project folder.
+
+    Folders are compared by file identity, so another spelling of a name changes nothing."""
+    if project is None:
+        return False
+    root = os.stat(project)
+    todo, seen = [Path(path), Path(os.path.realpath(path))], set()
+    while todo:
+        step = todo.pop()
+        for part in {step, *step.parents} - seen:
+            seen.add(part)
+            try:
+                if os.path.samestat(os.stat(part), root):
+                    return True
+                if part.is_symlink():
+                    todo.append(part.parent / os.readlink(part))
+            except OSError:
+                continue  # nothing can be started through it either
+    return False
+
+
+def _path_folders() -> list[str]:
+    """PATH without relative and empty entries, which mean the current folder."""
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    return [entry for entry in entries if os.path.isabs(entry)]
 
 
 def program(name: str, project: Path | None = None) -> str:
-    """The absolute path of a program for work in `project`; FileNotFoundError if missing."""
-    for folder in _program_folders(project):
+    """The absolute path of a program that `project` cannot choose, or FileNotFoundError."""
+    for folder in _path_folders():
         # With a folder in the name, which() looks there only, on Windows as well.
-        if found := shutil.which(os.path.join(folder, name)):
+        found = shutil.which(os.path.join(folder, name))
+        if found and not _leads_into(found, project):
             return found
     raise FileNotFoundError(f"{name} was not found in a PATH folder outside the project")
 
 
 def program_env(project: Path | None = None) -> dict[str, str]:
-    """The environment for such a program, because npm and uv look up programs themselves."""
-    return {**os.environ, "PATH": os.pathsep.join(_program_folders(project))}
+    """The environment for such a program: its own lookups must not reach the project."""
+
+    def is_safe(folder: str) -> bool:
+        try:
+            names = [e.name for e in os.scandir(folder) if e.is_symlink()]
+        except OSError:
+            names = []
+        paths = [os.path.join(folder, name) for name in names if _LOOKED_UP.fullmatch(name)]
+        return not any(_leads_into(path, project) for path in [folder, *paths])
+
+    return {**os.environ, "PATH": os.pathsep.join(filter(is_safe, _path_folders()))}
 
 
 def _recorded_ruff(site: Path) -> str | None:
+    """The ruff script that matches the size and SHA-256 in ruff's install record."""
     name = "ruff" + (sysconfig.get_config_var("EXE") or "")
     for record in site.glob("ruff-*.dist-info/RECORD"):
-        with record.open(encoding="utf-8", newline="") as lines:
-            entries = [Path(row[0]) for row in csv.reader(lines) if row]
-        for entry in entries:
-            if entry.name == name and entry.parent.name in {"bin", "Scripts"}:
-                # pip install --target moves the script, but not its entry.
-                for script in (site / entry, site / entry.parent.name / name):
-                    if script.is_file():
-                        return os.path.normpath(script)
+        try:
+            with record.open(encoding="utf-8", newline="") as lines:
+                rows = [row for row in csv.reader(lines) if len(row) == 3]
+        except (OSError, ValueError, csv.Error):
+            continue
+        for entry, digest, size in rows:
+            folder = Path(entry).parent.name
+            if Path(entry).name != name or folder not in {"bin", "Scripts"}:
+                continue
+            # pip install --target moves the script to <target>/bin, but not its entry.
+            for script in (site / entry, site / folder / name):
+                try:
+                    if str(script.stat().st_size) != size:
+                        continue
+                    found = hashlib.sha256(script.read_bytes()).digest()
+                except OSError:
+                    continue
+                if digest == "sha256=" + base64.urlsafe_b64encode(found).decode().rstrip("="):
+                    return os.path.realpath(script)
     return None
 
 
+@functools.cache
 def bundled_ruff() -> str | None:
     """The absolute path of the ruff that was installed with mcpforge, or None.
 
-    It comes from the install record in the folder mcpforge was imported from. Nothing is
-    imported and sys.path is not searched, because PYTHONPATH can name the current folder."""
+    The install record next to mcpforge decides, not a folder. Without a matching record,
+    as in some distribution packages, there is no telling whose ruff it is: then None.
+    Nothing is imported and sys.path is not searched: PYTHONPATH can name the project."""
     site = Path(__file__).resolve().parent.parent
     own = [Path(sysconfig.get_path(kind)).resolve() for kind in ("purelib", "platlib")]
-    installed = any(site.glob("fastmcp_builder-*.dist-info"))
     # A source checkout has no record of its own, so there the running environment counts.
-    sites = [site, *own] if site in own or not installed else [site]
-    return next((ruff for folder in sites if (ruff := _recorded_ruff(folder))), None)
+    if site in own or not any(site.glob("fastmcp_builder-*.dist-info")):
+        return next(filter(None, map(_recorded_ruff, [site, *own])), None)
+    return _recorded_ruff(site)
 
 
 def is_sandbox_enabled() -> bool:

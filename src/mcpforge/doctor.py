@@ -44,7 +44,8 @@ def _bundled_ruff() -> dict[str, Any]:
     """Check ruff the way validation runs it: from mcpforge's own environment, not PATH."""
     ruff = bundled_ruff()
     if ruff is None:
-        return {"name": "ruff", "ok": False, "path": "", "version": "", "detail": "not found"}
+        detail = "missing, or not the copy in its install record; reinstall mcpforge"
+        return {"name": "ruff", "ok": False, "path": "", "version": "", "detail": detail}
     return {**_command_version(ruff, "--version"), "name": "ruff"}
 
 

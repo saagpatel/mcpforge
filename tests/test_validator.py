@@ -159,12 +159,12 @@ class TestCheckLint:
         f.write_text(VALID_SERVER)
         with patch("mcpforge.validator.subprocess.run", side_effect=FileNotFoundError):
             result = check_lint(f)
-        assert result == ["ruff unavailable; install the project dependencies to run lint checks"]
+        assert len(result) == 1 and result[0].startswith("ruff unavailable")
 
     def test_no_bundled_ruff_returns_clear_message(self, tmp_path):
         with patch("mcpforge.validator.bundled_ruff", return_value=None):
             result = check_lint(tmp_path / "test.py")
-        assert result == ["ruff unavailable; install the project dependencies to run lint checks"]
+        assert len(result) == 1 and result[0].startswith("ruff unavailable")
 
     def test_a_silent_failure_is_not_a_clean_file(self, tmp_path):
         completed = subprocess.CompletedProcess(args=["ruff"], returncode=-9, stdout="", stderr="")

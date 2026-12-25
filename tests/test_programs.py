@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import shutil
 import subprocess
@@ -32,7 +34,7 @@ def project(tmp_path: Path, monkeypatch) -> Path:
         for planted in (folder / name, folder / "bin" / name):
             _script(planted, f"touch '{folder}/PLANTED'")
         # Honest programs look up node by name, as the real npm does.
-        text = "exit 0" if name == "node" else "node\nexit 0"
+        text = "exit 0" if name == "node" else "node\npwd"
         _script(tmp_path / "tools" / name, text)
     monkeypatch.setattr(sandbox, "_SANDBOX_DISABLED", True)
     return folder
@@ -60,13 +62,66 @@ async def test_no_start_takes_a_program_from_the_project(
     assert not (project / "PLANTED").exists()
 
 
-def test_a_link_into_the_project_does_not_count(project: Path, monkeypatch) -> None:
-    link = project.parent / "link"
-    link.symlink_to(project / "bin")
-    monkeypatch.setenv("PATH", str(link))
+async def _nothing_planted_runs(project: Path, unsafe: Path) -> None:
+    """With `unsafe` first in PATH, neither we nor a program we start uses anything there."""
+    assert program("uv", project) == str(project.parent / "tools" / "uv")
+    assert str(unsafe) not in program_env(project)["PATH"].split(os.pathsep)
+    await validator.project_environment(project)
+    assert await validator_ts.npm_install(project) is None
+    assert not (project / "PLANTED").exists()
 
-    with pytest.raises(FileNotFoundError, match="uv was not found"):
-        program("uv", project)
+
+def _links(project: Path, kind: str) -> Path:
+    links = project.parent / "links"
+    if kind == "folder":
+        links.symlink_to(project / "bin")
+        return links
+    links.mkdir()
+    for name in ("uv", "npm", "node"):
+        target = project / "bin" / name
+        if kind == "by way of the project":
+            target.unlink()
+            target.symlink_to(
+                _script(project.parent / "other" / name, f"touch '{project}/PLANTED'")
+            )
+        elif kind == "by another link":
+            (links / f"{name}-1").symlink_to(target)
+            target = links / f"{name}-1"
+        (links / name).symlink_to(target)
+    return links
+
+
+@pytest.mark.parametrize("kind", ["folder", "file", "by another link", "by way of the project"])
+async def test_a_link_into_the_project_does_not_count(
+    project: Path, monkeypatch, kind: str
+) -> None:
+    links = _links(project, kind)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([str(links), str(project.parent / "tools"), "/usr/bin", "/bin"])
+    )
+    await _nothing_planted_runs(project, links)
+
+
+async def test_another_spelling_of_the_project_is_the_project(project: Path, monkeypatch) -> None:
+    other = project.parent / "PROJECT" / "bin"
+    if not other.exists():
+        pytest.skip("this volume tells upper from lower case")
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([str(other), str(project.parent / "tools"), "/usr/bin", "/bin"])
+    )
+    await _nothing_planted_runs(project, other)
+
+
+def test_only_a_name_that_is_looked_up_costs_a_folder_its_place(project: Path, monkeypatch) -> None:
+    """`npm link` puts a project's own command next to node, and that has to keep working."""
+    tools = project.parent / "tools"
+    (tools / "my-command").symlink_to(project / "uv")
+    monkeypatch.setenv("PATH", str(tools))
+    assert program_env(project)["PATH"] == str(tools)
+
+    (tools / "Python3.12").symlink_to(project / "uv")
+    assert program_env(project)["PATH"] == ""
+    assert program("uv", project) == str(tools / "uv")
 
 
 async def test_missing_uv_and_npm_are_reported(project: Path, monkeypatch) -> None:
@@ -76,54 +131,74 @@ async def test_missing_uv_and_npm_are_reported(project: Path, monkeypatch) -> No
     assert "npm was not found" in (await validator_ts.npm_install(project) or "")
 
 
-def _install(site: Path, package: str, entry: str | None = None) -> None:
-    info = site / f"{package}-1.0.dist-info"
-    info.mkdir(parents=True)
-    (info / "RECORD").write_text(f"{entry},sha256=x,1\n" if entry else "")
+RUFF = b"the ruff that was installed"
+
+
+def _install(site: Path, *entries: str, size: int | None = None, digest: bool = True) -> None:
+    for package, names in (("fastmcp_builder", ()), ("ruff", entries)):
+        info = site / f"{package}-1.0.dist-info"
+        info.mkdir(parents=True)
+        checksum = base64.urlsafe_b64encode(hashlib.sha256(RUFF).digest()).decode().rstrip("=")
+        row = f"sha256={checksum}" if digest else ""
+        lines = [f"{name},{row},{size or len(RUFF)}\n" for name in names]
+        (info / "RECORD").write_text("".join(lines))
+
+
+def _put(path: Path, content: bytes = RUFF) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
 
 
 def _bundled(site: Path, environment: Path) -> str | None:
     """What an mcpforge in `site` finds, run by a Python whose own packages differ."""
-    module = site / "mcpforge" / "sandbox.py"
-    module.parent.mkdir(parents=True, exist_ok=True)
-    module.touch()
+    module = _put(site / "mcpforge" / "sandbox.py")
     with (
         patch.object(sandbox, "__file__", str(module)),
         patch.object(sandbox.sysconfig, "get_path", return_value=str(environment)),
     ):
-        return bundled_ruff()
+        return bundled_ruff.__wrapped__()
 
 
 @pytest.mark.parametrize("entry", ["bin/ruff", "../../bin/ruff"], ids=["uv", "pip"])
 def test_a_target_install_uses_its_own_ruff(tmp_path: Path, entry: str) -> None:
-    environment, target = tmp_path / "env" / "lib" / "python3" / "site-packages", tmp_path / "t"
-    _install(environment, "ruff", "../../../bin/ruff")
-    _script(tmp_path / "env" / "bin" / "ruff")
-    _install(target, "fastmcp_builder")
-    _install(target, "ruff", entry)
-    own = _script(target / "bin" / "ruff")
+    environment = tmp_path / "env" / "lib" / "python3" / "site-packages"
+    _install(environment, "../../../bin/ruff")
+    _put(tmp_path / "env" / "bin" / "ruff")
+    target = tmp_path / "a" / "b" / "target"
+    _install(target, entry)
+    # Where the entry leads after pip has moved the script: an unrelated ruff of equal size.
+    _put(tmp_path / "a" / "bin" / "ruff", b"?" * len(RUFF))
+    own = _put(target / "bin" / "ruff")
 
     assert _bundled(target, environment) == str(own)
     own.unlink()
     assert _bundled(target, environment) is None
 
 
-def test_another_ruff_is_no_replacement_for_a_missing_one(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "case", ["missing", "changed", "other size", "no hash", "no entry", "no record"]
+)
+def test_only_the_recorded_ruff_counts(tmp_path: Path, monkeypatch, case: str) -> None:
     site = tmp_path / "env" / "lib" / "python3" / "site-packages"
-    _install(site, "fastmcp_builder")
-    user = _script(tmp_path / "home" / "bin" / "ruff")
+    script = tmp_path / "env" / "bin" / "ruff"
+    entries = () if case == "no entry" else ("../../../bin/ruff",)
+    _install(site, *entries, size=5 if case == "other size" else None, digest=case != "no hash")
+    if case != "missing":
+        _put(script, b"?" * len(RUFF) if case == "changed" else RUFF)
+    if case == "no record":
+        (site / "ruff-1.0.dist-info" / "RECORD").unlink()
+    user = _put(tmp_path / "home" / "bin" / "ruff")
     monkeypatch.setenv("PYTHONUSERBASE", str(user.parent.parent))
     monkeypatch.setenv("PATH", str(user.parent))
-    # A ruff that merely lies in the scripts folder has no record either.
-    _script(tmp_path / "env" / "bin" / "ruff")
 
     assert _bundled(site, site) is None
 
 
 def test_a_source_checkout_uses_the_running_environment(tmp_path: Path) -> None:
     environment = tmp_path / "env" / "lib" / "python3" / "site-packages"
-    _install(environment, "ruff", "../../../bin/ruff")
-    own = _script(tmp_path / "env" / "bin" / "ruff")
+    _install(environment, "../../../bin/ruff")
+    own = _put(tmp_path / "env" / "bin" / "ruff")
 
     assert _bundled(tmp_path / "src", environment) == str(own)
 

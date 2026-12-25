@@ -13,7 +13,6 @@ import logging
 import os
 import re
 import subprocess
-import tomllib
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
@@ -42,7 +41,10 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
 
 def check_lint(file_path: Path) -> list[str]:
     """Run ruff on a file and return lint error messages."""
-    unavailable = ["ruff unavailable; install the project dependencies to run lint checks"]
+    unavailable = [
+        "ruff unavailable: the copy installed with mcpforge is missing or does not match its "
+        "install record. Reinstall mcpforge with uv, pipx or pip."
+    ]
     ruff = bundled_ruff()
     if ruff is None:
         return unavailable
@@ -84,14 +86,6 @@ def check_packages(plan: ServerPlan) -> str | None:
     return None
 
 
-def _is_workspace_root(folder: Path) -> bool:
-    try:
-        data = tomllib.loads((folder / "pyproject.toml").read_text(encoding="utf-8"))
-        return "workspace" in data["tool"]["uv"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-
-
 async def project_environment(output_dir: Path) -> Path | None:
     """The virtual environment `uv run` would use for this folder, or None if there is none.
 
@@ -101,6 +95,7 @@ async def project_environment(output_dir: Path) -> Path | None:
     folder = output_dir.resolve()
     proc = await asyncio.create_subprocess_exec(
         program("uv", folder),
+        "--color=never",
         "workspace",
         "dir",
         cwd=folder,
@@ -109,21 +104,28 @@ async def project_environment(output_dir: Path) -> Path | None:
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
     except TimeoutError:
         proc.kill()
         await proc.wait()
-        stdout = b""
+        raise ValueError("`uv workspace dir` gave no answer within 30 seconds.") from None
+    problem = stderr.decode(errors="replace").strip()
     parents = [folder, *folder.parents]
     if proc.returncode == 0 and stdout.strip():
         root = Path(os.fsdecode(stdout.rstrip(b"\r\n")))
-    else:  # no project, or a uv that does not know the command
-        root = next((path for path in parents if (path / "pyproject.toml").is_file()), None)
-        if root and any(_is_workspace_root(path) for path in root.parents):
+    elif "No `pyproject.toml` found" in problem or "No `project` table found" in problem:
+        root = None
+    elif "unrecognized subcommand" in problem:
+        projects = [path for path in parents if (path / "pyproject.toml").is_file()]
+        if len(projects) > 1:
             raise ValueError(
-                "This project may belong to a uv workspace, and `uv workspace dir` could not "
-                "name its root. Update uv, then validate again."
+                "This uv is too old to say whether the project belongs to a workspace in a "
+                "parent folder. Update uv, then validate again."
             )
+        root = projects[0] if projects else None
+    else:
+        problem = problem or f"no message, exit status {proc.returncode}"
+        raise ValueError(f"uv could not read the project: {problem}")
     if root is not None:
         # uv reads a relative UV_PROJECT_ENVIRONMENT from the workspace root, too.
         found = [root / (os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv")]
