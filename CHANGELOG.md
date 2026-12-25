@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `mcpforge-server` and `fastmcp-builder` no longer take FastMCP options from a `.env`
+  file in the current folder. Such a file could make the server listen on the network
+  instead of stdio. Set `FASTMCP_*` variables in the environment, or name a file in
+  `FASTMCP_ENV_FILE`.
+
 ## [0.4.0] - 2026-12-24
 
 This release collects six months of work since 0.3.4. For installers, the main
