@@ -1,6 +1,5 @@
 """Self-heal sends the model provider only what a repair needs."""
 
-import asyncio
 import json
 import subprocess
 import sys
@@ -42,13 +41,13 @@ PRINTED = ("LogPass1", "StderrPass1", "ExitPass1", "HandledPass1")
 @pytest.fixture
 def in_this_python(tmp_path):
     """Run the import check in this Python: no sandbox, no installation, no environment."""
-    start = asyncio.create_subprocess_exec
+    start = subprocess.Popen
 
-    async def run(*command, **options):
-        return await start(sys.executable, *command[command.index("-c") :], **options)
+    def run(command, **options):
+        return start([sys.executable, *command[command.index("-c") :]], **options)
 
     with (
-        patch("mcpforge.validator.asyncio.create_subprocess_exec", new=run),
+        patch("mcpforge.sandbox.Popen", new=run),
         patch("mcpforge.validator.project_environment", lambda folder: Path(sys.prefix)),
     ):
         yield tmp_path
