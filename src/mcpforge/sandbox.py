@@ -13,29 +13,56 @@ from pathlib import Path
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
 
+def _leads_through(path: Path, folder: Path) -> bool:
+    """Whether ``path`` is ``folder`` or passes through it, however it is spelled.
+
+    Folders are compared by identity: ``/tmp/x`` and ``/private/tmp/x`` are the same one,
+    and so are two spellings that differ only in case on most Macs."""
+    for part in (path, *path.parents):
+        try:
+            if part.samefile(folder):
+                return True
+        except OSError:
+            continue  # this part, or the folder itself, does not exist
+    return False
+
+
 def _uv_cache_dir(output_dir: Path) -> Path:
-    """The cache folder uv really uses, so the profile allows writes to the right one.
+    """The one folder besides ``output_dir`` that the sandboxed uv may write to.
 
-    It is not always ``~/.cache/uv``: uv honors XDG_CACHE_HOME and its own settings, and on
-    a Mac it keeps using ``~/Library/Caches/uv`` when that older folder exists. uv is asked
-    from ``/`` on purpose. A generated project can carry its own ``cache-dir`` setting, and
-    that must never decide which folder generated code may write to.
+    uv's cache is not always ``~/.cache/uv``: uv honors XDG_CACHE_HOME and its own settings,
+    and on a Mac it keeps using ``~/Library/Caches/uv`` when that older folder exists. So uv
+    is asked, from ``/`` on purpose: a generated project can carry its own ``cache-dir``.
 
-    The sandboxed uv runs inside ``output_dir``, so a relative UV_CACHE_DIR means a folder
-    there, not one under the folder mcpforge was started from.
+    Generated code must never decide what it may write to. Whenever the project could
+    influence the path, this returns ``output_dir``, which is writable already. That holds
+    for a relative UV_CACHE_DIR, which uv reads from inside the project and which may be a
+    symlink there, and for any path that leads through the project.
     """
     configured = os.environ.get("UV_CACHE_DIR")
     if configured:
-        return (output_dir / configured).resolve()
-    try:
-        answer = subprocess.run(
-            ["uv", "cache", "dir"], cwd="/", capture_output=True, text=True, timeout=10, check=True
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        answer = ""
-    if not answer or not Path(answer).is_absolute():
-        return Path.home() / ".cache" / "uv"
-    return Path(answer).resolve()
+        cache = Path(configured)
+    else:
+        try:
+            answer = subprocess.run(
+                ["uv", "cache", "dir", "--color", "never"],
+                cwd="/",
+                capture_output=True,
+                timeout=10,
+                check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            answer = b""
+        # Only the line ending goes: spaces are valid at the end of a folder name.
+        cache = Path(os.fsdecode(answer.removesuffix(b"\n")))
+        if not cache.is_absolute():
+            cache = Path.home() / ".cache" / "uv"
+    if not cache.is_absolute() or _leads_through(cache, output_dir):
+        return output_dir
+    resolved = cache.resolve()
+    if Path.home().resolve().is_relative_to(resolved):
+        return output_dir  # a setting this wide would open the whole home folder
+    return resolved
 
 
 # macOS seatbelt profile: deny-default, allow only what's needed. The two folders are
@@ -77,10 +104,6 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
         return cmd
 
     output = output_dir.resolve()
-    cache = _uv_cache_dir(output)
-    if Path.home().resolve().is_relative_to(cache):
-        # A cache setting this wide would open the whole home folder. Grant nothing extra.
-        cache = output
     return [
         "sandbox-exec",
         "-p",
@@ -88,7 +111,7 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
         "-D",
         f"OUTPUT_DIR={output}",
         "-D",
-        f"UV_CACHE={cache}",
+        f"UV_CACHE={_uv_cache_dir(output)}",
         *cmd,
     ]
 

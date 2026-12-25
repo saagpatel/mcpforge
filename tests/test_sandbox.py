@@ -75,7 +75,7 @@ class TestUvCacheDir:
     def test_profile_allows_the_folder_uv_reports(self, tmp_path: Path, monkeypatch):
         monkeypatch.delenv("UV_CACHE_DIR", raising=False)
         reported = tmp_path / "Library" / "Caches" / "uv"
-        answer = subprocess.CompletedProcess(["uv"], 0, stdout=f"{reported}\n", stderr="")
+        answer = subprocess.CompletedProcess(["uv"], 0, stdout=f"{reported}\n".encode())
         with (
             patch("mcpforge.sandbox._SANDBOX_DISABLED", False),
             patch("mcpforge.sandbox.sys") as mock_sys,
@@ -95,7 +95,8 @@ class TestUvCacheDir:
     def test_falls_back_when_uv_does_not_answer(self, failure: Exception, monkeypatch):
         monkeypatch.delenv("UV_CACHE_DIR", raising=False)
         with patch("mcpforge.sandbox.subprocess.run", side_effect=failure):
-            assert _uv_cache_dir(Path("/server")) == Path.home() / ".cache" / "uv"
+            expected = (Path.home() / ".cache" / "uv").resolve()
+            assert _uv_cache_dir(Path("/server")) == expected
 
     @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
     def test_a_generated_project_cannot_choose_the_folder(self, tmp_path: Path, monkeypatch):
@@ -112,11 +113,43 @@ class TestUvCacheDir:
         launcher.mkdir()
         server.mkdir()
         monkeypatch.chdir(launcher)
-        for setting in (".", "cache"):
+        for setting in (".", "cache", "../launcher"):
             monkeypatch.setenv("UV_CACHE_DIR", setting)
             command = self._command_on_a_mac(["uv", "sync"], server)
-            assert f"UV_CACHE={(server / setting).resolve()}" in command
+            assert f"UV_CACHE={server.resolve()}" in command
             assert not any(str(launcher.resolve()) in part for part in command)
+
+    def test_a_link_inside_the_project_never_opens_its_target(self, tmp_path: Path, monkeypatch):
+        server, private = tmp_path / "server", tmp_path / "private"
+        server.mkdir()
+        private.mkdir()
+        (server / "cache").symlink_to(private)
+        other_name = tmp_path / "other-name"
+        other_name.symlink_to(server)
+        absolute = [server / "cache", server / "cache" / "deeper", other_name / "cache"]
+        absolute.append(server / "cache" / ".." / "cache")
+        for setting in ("cache", "./cache", "cache/deeper", *map(str, absolute)):
+            monkeypatch.setenv("UV_CACHE_DIR", setting)
+            command = self._command_on_a_mac(["uv", "sync"], server)
+            assert f"UV_CACHE={server.resolve()}" in command, setting
+            assert not any(str(private.resolve()) in part for part in command)
+
+    @pytest.mark.parametrize("name", [" ", "uv ", "two\nlines", "tab\t"])
+    def test_the_reported_folder_is_taken_exactly(self, name: str, tmp_path: Path, monkeypatch):
+        monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+        reported = tmp_path.resolve() / name
+        answer = subprocess.CompletedProcess(["uv"], 0, stdout=f"{reported}\n".encode())
+        with patch("mcpforge.sandbox.subprocess.run", return_value=answer):
+            command = self._command_on_a_mac(["uv", "sync"], tmp_path / "server")
+        assert f"UV_CACHE={reported}" in command
+
+    @pytest.mark.parametrize("answer", [b"", b"\n", b"not/absolute\n", b"\x1b[36m/cache\x1b[39m\n"])
+    def test_an_answer_that_is_no_folder_falls_back(self, answer: bytes, monkeypatch):
+        monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+        result = subprocess.CompletedProcess(["uv"], 0, stdout=answer)
+        with patch("mcpforge.sandbox.subprocess.run", return_value=result):
+            expected = (Path.home() / ".cache" / "uv").resolve()
+            assert _uv_cache_dir(Path("/server")) == expected
 
     def test_a_cache_that_holds_the_home_folder_is_not_opened(self, tmp_path: Path, monkeypatch):
         for setting in ("/", str(Path.home()), str(Path.home().parent)):
