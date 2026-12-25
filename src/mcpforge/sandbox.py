@@ -6,10 +6,33 @@ run generated code without sandboxing. Controlled by environment:
 """
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
+
+
+def _uv_cache_dir() -> Path:
+    """The cache folder uv really uses, so the profile allows writes to the right one.
+
+    It is not always ``~/.cache/uv``: uv honors XDG_CACHE_HOME and its own settings, and on
+    a Mac it keeps using ``~/Library/Caches/uv`` when that older folder exists. uv is asked
+    from ``/`` on purpose. A generated project can carry its own ``cache-dir`` setting, and
+    that must never decide which folder generated code may write to.
+    """
+    configured = os.environ.get("UV_CACHE_DIR")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    try:
+        answer = subprocess.run(
+            ["uv", "cache", "dir"], cwd="/", capture_output=True, text=True, timeout=10, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        answer = ""
+    if not answer or not Path(answer).is_absolute():
+        return Path.home() / ".cache" / "uv"
+    return Path(answer).resolve()
 
 
 # macOS seatbelt profile: deny-default, allow only what's needed.
@@ -20,8 +43,7 @@ def _build_seatbelt_profile(output_dir: Path) -> str:
     Allows file writes to: output dir, uv cache, temp dirs.
     Denies: network access.
     """
-    # Resolve the uv cache directory (UV_CACHE_DIR or ~/.cache/uv)
-    uv_cache = os.environ.get("UV_CACHE_DIR", str(Path.home() / ".cache" / "uv"))
+    uv_cache = str(_uv_cache_dir())
     resolved_output = str(output_dir.resolve())
 
     return f"""\
