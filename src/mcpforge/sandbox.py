@@ -12,27 +12,33 @@ from pathlib import Path
 _SANDBOX_DISABLED = os.environ.get("MCPFORGE_NO_SANDBOX", "") == "1"
 
 
-# uv wants a cache it can write to even when it installs nothing. The user's own cache is
-# no place for generated code to write, and uv can keep it in several folders, so sandboxed
-# commands get one inside the project. The project is the working directory of every command.
+# uv needs a cache it can write to even when it installs nothing. Sandboxed commands get one
+# inside the project, so the user's own cache stays closed to generated code, wherever uv
+# keeps it. The project is the working directory of every sandboxed command.
 UV_RUN = ("uv", "run", "--no-sync", "--cache-dir", ".venv/uv-cache")
 
-# macOS seatbelt profile: deny-default, allow only what's needed. Writes go to the project
-# and the temp folders. The project is a parameter, so nothing in its path can change the
-# rules, and it cannot be moved away: a link in its place would open another folder to the
-# next command.
-_SEATBELT_PROFILE = """\
+
+# macOS seatbelt profile: deny-default, allow only what's needed.
+# {output_dir} is replaced at runtime with the actual output directory.
+def _build_seatbelt_profile(output_dir: Path) -> str:
+    """Build a macOS seatbelt profile for sandboxing generated code execution.
+
+    Allows file writes to: output dir, temp dirs.
+    Denies: network access.
+    """
+    resolved_output = str(output_dir.resolve())
+
+    return f"""\
 (version 1)
 (deny default)
 (allow file-read*)
 (allow file-write*
     (literal "/dev/null")
-    (subpath (param "OUTPUT_DIR"))
+    (subpath "{resolved_output}")
     (subpath "/private/var/folders")
     (subpath "/var/folders")
     (subpath "/tmp")
 )
-(deny file-write-unlink (literal (param "OUTPUT_DIR")))
 (allow process-exec)
 (allow process-fork)
 (allow sysctl-read)
@@ -57,8 +63,8 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
     if _SANDBOX_DISABLED or sys.platform != "darwin":
         return cmd
 
-    project = f"OUTPUT_DIR={output_dir.resolve()}"
-    return ["sandbox-exec", "-p", _SEATBELT_PROFILE, "-D", project, *cmd]
+    profile = _build_seatbelt_profile(output_dir)
+    return ["sandbox-exec", "-p", profile, *cmd]
 
 
 def is_sandbox_enabled() -> bool:

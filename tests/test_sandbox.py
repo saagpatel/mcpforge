@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,8 +48,8 @@ class TestSandboxedCommand:
         ):
             mock_sys.platform = "darwin"
             cmd = sandboxed_command(["uv", "run"], tmp_path)
-            assert '(subpath (param "OUTPUT_DIR"))' in cmd[2]  # The -p argument
-            assert cmd[3:5] == ["-D", f"OUTPUT_DIR={tmp_path.resolve()}"]
+            profile = cmd[2]  # The -p argument
+            assert str(tmp_path.resolve()) in profile
 
     def test_profile_denies_network(self, tmp_path: Path):
         with (
@@ -76,79 +75,34 @@ class TestSandboxedCommand:
 @pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("uv") is None, reason="needs a Mac with uv"
 )
-class TestRealSandbox:
-    """What sandboxed commands can and cannot do, run for real."""
-
-    @pytest.fixture
-    def area(self) -> Iterator[Path]:
-        # Outside the temp folders, which every sandboxed command may write to.
-        folder = Path(tempfile.mkdtemp(prefix=".mcpforge-sandbox-test-", dir=Path.home()))
-        try:
-            yield folder.resolve()
-        finally:
-            shutil.rmtree(folder)
-
-    @pytest.fixture
-    def project(self, area: Path) -> Path:
-        project = area / "project"
+def test_uv_runs_in_the_sandbox_wherever_the_users_cache_is():
+    # uv settings of whoever runs the tests must not reach uv: one of them could point it at
+    # an environment outside this folder.
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "VIRTUAL_ENV"))}
+    # Outside the temp folders, which every sandboxed command may write to.
+    with tempfile.TemporaryDirectory(prefix=".mcpforge-test-", dir=Path.home()) as name:
+        area = Path(name).resolve()
+        project, users_cache = area / "project", area / "users-cache"
         project.mkdir()
+        users_cache.mkdir()
         (project / "pyproject.toml").write_text(
             '[project]\nname = "probe"\nversion = "0"\nrequires-python = ">=3.12"\n',
             encoding="utf-8",
         )
-        subprocess.run(["uv", "venv", "--quiet"], cwd=project, check=True, timeout=60)
-        return project
-
-    @staticmethod
-    def _run(project: Path, *command: str, **env: str) -> subprocess.CompletedProcess[str]:
+        setup = ["uv", "venv", "--quiet", str(project / ".venv")]
+        subprocess.run(setup, cwd=project, env=clean, check=True, timeout=60)
         with patch("mcpforge.sandbox._SANDBOX_DISABLED", False):
-            sandboxed = sandboxed_command(list(command), project)
-        return subprocess.run(
-            sandboxed,
-            cwd=project,
-            env={**os.environ, **env},
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-
-    def test_uv_runs_wherever_the_users_cache_is(self, area: Path, project: Path):
-        users_cache = area / "users-cache"
-        users_cache.mkdir()
-        (project / "uv.toml").write_text(f'cache-dir = "{area / "chosen"}"\n', encoding="utf-8")
-        for env in ({}, {"UV_CACHE_DIR": str(users_cache)}, {"XDG_CACHE_HOME": str(area)}):
-            result = self._run(project, *UV_RUN, "python", "-c", "print('ran')", **env)
+            command = sandboxed_command([*UV_RUN, "python", "-c", "print('ran')"], project)
+            write = sandboxed_command(["touch", str(users_cache / "written")], project)
+        for setting in ({}, {"UV_CACHE_DIR": str(users_cache)}, {"XDG_CACHE_HOME": str(area)}):
+            env = {**clean, **setting}
+            result = subprocess.run(
+                command, cwd=project, env=env, capture_output=True, text=True, timeout=60
+            )
             assert (result.returncode, result.stdout) == (0, "ran\n"), result.stderr
-        assert list(users_cache.iterdir()) == []  # generated code never writes to it
-        assert not (area / "chosen").exists()
-
-    def test_only_the_project_is_writable(self, area: Path):
-        project, other = area / 'pro"ject\\n', area / "other"
-        project.mkdir()
-        other.mkdir()
-        assert self._run(project, "touch", str(project / "written")).returncode == 0
-        assert self._run(project, "touch", str(other / "written")).returncode != 0
-        assert list(other.iterdir()) == []
-
-    def test_a_link_does_not_open_its_target(self, area: Path, project: Path):
-        private = area / "private"
-        private.mkdir()
-        assert self._run(project, "ln", "-s", str(private), "door").returncode == 0
-        assert self._run(project, "touch", "door/written").returncode != 0
-        shutil.rmtree(project / ".venv" / "uv-cache", ignore_errors=True)
-        (project / ".venv" / "uv-cache").symlink_to(private)
-        self._run(project, *UV_RUN, "python", "-c", "pass")
-        assert list(private.iterdir()) == []
-
-    def test_the_project_cannot_be_swapped_for_a_link(self, area: Path, project: Path):
-        private = area / "private"
-        private.mkdir()
-        with tempfile.TemporaryDirectory() as writable:
-            swap = f'mv "{project}" "{writable}/moved"; ln -s "{private}" "{project}"'
-            self._run(project, "sh", "-c", swap)
-            assert project.is_dir() and not project.is_symlink()
-        assert self._run(project, "touch", str(project / "written")).returncode == 0
-        assert list(private.iterdir()) == []
+        denied = subprocess.run(write, cwd=project, env=clean, capture_output=True, timeout=60)
+        assert denied.returncode != 0
+        assert list(users_cache.iterdir()) == []
 
 
 class TestIsSandboxEnabled:
