@@ -351,13 +351,18 @@ async def doctor(workspace_path: str = "") -> dict:
 
 @mcp.tool
 async def list_generated_servers(workspace_path: str = "", recursive: bool = True) -> dict:
-    """List generated mcpforge servers in a workspace."""
+    """List generated mcpforge servers in a workspace.
+
+    `skipped` names folders that could not be read, with the reason.
+    """
     workspace = _resolve_workspace_path(workspace_path, must_exist=True)
     if not workspace.is_dir():
         raise ToolError(f"Discovery workspace must be a directory: {workspace}")
-    servers = find_servers(workspace, recursive=recursive)
+    skipped: list[str] = []
+    servers = find_servers(workspace, recursive=recursive, skipped=skipped)
     return {
         "root": str(workspace),
+        "skipped": skipped,
         "servers": [
             {
                 "path": str(server.path),
