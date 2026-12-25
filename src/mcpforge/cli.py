@@ -1158,16 +1158,17 @@ def inspect_cmd(path: str, json_output: bool) -> None:
     table.add_row("Language", info["language"])
     table.add_row(
         "Tool candidates" if info.get("uncertain") else "Tools",
-        f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})",
+        Text(f"{info['tools']['count']} ({', '.join(info['tools']['names']) or 'none'})"),
     )
     for issue in info.get("uncertain", []):
         table.add_row("Uncertain", Text(f"{issue['file']}: {issue['reason']}"))
     table.add_row(
         "Resources",
-        f"{info['resources']['count']} ({', '.join(info['resources']['names']) or 'none'})",
+        Text(f"{info['resources']['count']} ({', '.join(info['resources']['names']) or 'none'})"),
     )
     table.add_row(
-        "Prompts", f"{info['prompts']['count']} ({', '.join(info['prompts']['names']) or 'none'})"
+        "Prompts",
+        Text(f"{info['prompts']['count']} ({', '.join(info['prompts']['names']) or 'none'})"),
     )
     table.add_row("Tests", "present" if info["tests"]["present"] else "missing")
     table.add_row("Env Vars", ", ".join(info["env_vars"]) or "none")

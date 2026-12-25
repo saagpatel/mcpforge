@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 
+from mcpforge.cli import cli
 from mcpforge.doctor import _command_version, _package_version, _workspace_writable, run_doctor
 from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
@@ -327,6 +329,30 @@ def test_inspect_flags_other_ways_to_register(tmp_path, source):
     assert len(reasons) == 1 and reasons[0].startswith("Line 2:")
 
 
+@pytest.mark.parametrize(
+    "around",
+    ["if enabled:", "try:", "with lock:", "for _ in names:", "def create():", "class A:\n if x:"],
+)
+def test_inspect_lists_a_tool_that_may_not_be_registered(tmp_path, around):
+    source = f"{around}\n  @mcp.tool(name='public')\n  def inner(): pass\n"
+    source += "except OSError: pass\n" if around == "try:" else ""
+    names, reasons = _inspect_source(tmp_path, source)
+    assert names == ["public"]
+    line = source[: source.index("@mcp")].count("\n") + 1
+    assert reasons == [f"Line {line}: 'public' is registered only if this code runs"]
+
+
+def test_inspect_prints_names_as_written(tmp_path):
+    (tmp_path / "server.py").write_text(
+        "@mcp.tool(name='[blue]ping[/blue]')\ndef a(): pass\n"
+        "@mcp.tool(name='x[/red]')\ndef b(): pass\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(cli, ["inspect", str(tmp_path)], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    assert "2 ([blue]ping[/blue], x[/red])" in result.output
+
+
 def test_inspect_lists_a_bare_tool_decorator(tmp_path):
     source = (
         "from fastmcp.tools import tool\n"
@@ -389,9 +415,7 @@ class Catalog:
 @pytest.mark.parametrize(
     "source",
     [
-        "def outer():\n    @mcp.tool\n    def nested(): pass",
         "@mcp.tool()\nclass NotAFunction: pass",
-        "if enabled:\n    @mcp.tool\n    def conditional(): pass",
         "mcp.tool()(helper)",
         "registered = server.tool(lambda: 42)",
         "register = mcp.tool\nregister(helper)",

@@ -226,8 +226,8 @@ is blocked, with remote history and tested contents verified before delivery.
 
 ### Inspecting Python tools
 
-`mcpforge inspect` reads the source; it does not run it. It lists every decorator called
-`tool` on module and class functions, whatever object it belongs to, with the name given
+`mcpforge inspect` reads the source; it does not run it. It lists every function under a
+decorator called `tool`, whatever object the decorator belongs to, with the name given
 there. A prefix added later, for example by mounting a server under a namespace, is not
 applied.
 
@@ -235,6 +235,7 @@ An `uncertain` entry with the file and line marks what the source cannot settle:
 
 - a name that cannot be read, as with `name=SOME_VARIABLE`, `**options`, or a second
   decorator between `@mcp.tool` and the function;
+- a tool inside an `if`, another function or a similar block, which may never be registered;
 - any other use of the names `tool` or `add_tool`, or a string with exactly that value;
 - a call with a `tools=` argument.
 

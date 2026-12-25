@@ -1,9 +1,10 @@
 """Read-only inspection helpers for generated mcpforge servers.
 
-Python tool inspection lists every decorator called `tool`. It flags a name it cannot read,
-and each other name or string literal equal to tool or add_tool, except attributes that are
-assigned or deleted. It also flags calls with a `tools` argument. Lookups that spell none of
-these, such as "to" + "ol", are outside its scope.
+Python tool inspection lists every function under a decorator called `tool`. It flags a
+name it cannot read, a function that may never be registered, each other name or string
+equal to tool or add_tool (except attributes that are assigned or deleted), and calls with
+a `tools` argument. Lookups that spell none of these, such as "to" + "ol", are outside its
+scope.
 """
 
 import ast
@@ -77,24 +78,34 @@ def _parsed_tools(tree: ast.Module) -> tuple[set[str], list[str]]:
     names: set[str] = set()
     issues: list[tuple[int, str]] = []
     listed: set[ast.AST] = set()
-    statements = tree.body.copy()
-    while statements:
-        node = statements.pop()
-        if isinstance(node, ast.ClassDef):
-            statements.extend(node.body)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for position, decorator in enumerate(node.decorator_list, start=1):
-                target = decorator.func if isinstance(decorator, ast.Call) else decorator
-                called = getattr(target, "attr", None) or getattr(target, "id", None)
-                if called != "tool":
-                    continue
-                name, certain = _name_argument(decorator)
-                names.add(name or node.name)
-                listed.add(target)
-                # A decorator below this one runs first and can hand over another function.
-                replaced = name is None and position < len(node.decorator_list)
-                if replaced or not certain:
-                    issues.append((decorator.lineno, _uncertain_name(decorator.lineno, node.name)))
+    # Functions right in the module or a class are defined when it loads. Any deeper one
+    # (under an if, in another function) is listed too, but may never be registered.
+    always: set[ast.AST] = set()
+    bodies: list[ast.Module | ast.ClassDef] = [tree]
+    while bodies:
+        for node in bodies.pop().body:
+            always.add(node)
+            if isinstance(node, ast.ClassDef):
+                bodies.append(node)
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for position, decorator in enumerate(node.decorator_list, start=1):
+            target = decorator.func if isinstance(decorator, ast.Call) else decorator
+            called = getattr(target, "attr", None) or getattr(target, "id", None)
+            if called != "tool":
+                continue
+            line = decorator.lineno
+            name, certain = _name_argument(decorator)
+            names.add(name or node.name)
+            listed.add(target)
+            # A decorator below this one runs first and can hand over another function.
+            replaced = name is None and position < len(node.decorator_list)
+            if replaced or not certain:
+                issues.append((line, _uncertain_name(line, node.name)))
+            if node not in always:
+                reason = f"Line {line}: {name or node.name!r} is registered only if this code runs"
+                issues.append((line, reason))
 
     line = 1
     for node in ast.walk(tree):
