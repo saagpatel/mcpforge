@@ -1,6 +1,7 @@
 """Tests for v0.3 inspection, doctor, and provider planning surfaces."""
 
 import json
+import os
 import subprocess
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
@@ -203,6 +204,7 @@ def test_command_version_reports_nonzero_exit_with_detail() -> None:
     run.assert_called_once_with(
         ["/bin/demo", "--version"],
         env=program_env(),
+        cwd=os.path.abspath(os.sep),
         capture_output=True,
         text=True,
         timeout=10,

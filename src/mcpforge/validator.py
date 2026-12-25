@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
@@ -96,9 +97,12 @@ async def project_environment(output_dir: Path) -> Path | None:
     proc = await asyncio.create_subprocess_exec(
         program("uv", folder),
         "--color=never",
+        f"--directory={folder}",
         "workspace",
         "dir",
-        cwd=folder,
+        # Not in the project: uv can be a version manager's shim, and those run what a
+        # .tool-versions or similar file in the working folder names.
+        cwd=folder.anchor,
         env=program_env(folder),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -111,18 +115,22 @@ async def project_environment(output_dir: Path) -> Path | None:
         raise ValueError("`uv workspace dir` gave no answer within 30 seconds.") from None
     problem = stderr.decode(errors="replace").strip()
     parents = [folder, *folder.parents]
+    projects = [path for path in parents if (path / "pyproject.toml").is_file()]
+    root = projects[0] if projects else None
     if proc.returncode == 0 and stdout.strip():
         root = Path(os.fsdecode(stdout.rstrip(b"\r\n")))
-    elif "No `pyproject.toml` found" in problem or "No `project` table found" in problem:
-        root = None
+    elif root and "is marked as unmanaged" in problem:
+        # `uv run` still counts the folder as a project if it has no [project] table.
+        if "project" in tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8")):
+            root = None
     elif "unrecognized subcommand" in problem:
-        projects = [path for path in parents if (path / "pyproject.toml").is_file()]
         if len(projects) > 1:
             raise ValueError(
                 "This uv is too old to say whether the project belongs to a workspace in a "
                 "parent folder. Update uv, then validate again."
             )
-        root = projects[0] if projects else None
+    elif "No `pyproject.toml` found" in problem or "No `project` table found" in problem:
+        pass
     else:
         problem = problem or f"no message, exit status {proc.returncode}"
         raise ValueError(f"uv could not read the project: {problem}")

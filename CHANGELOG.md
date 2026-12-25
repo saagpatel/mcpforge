@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Validation and `doctor` start the `ruff` installed with mcpforge by its full path, so a
   `ruff.py` or another copy cannot run instead. A project's ruff settings can no longer
   make it write files.
-- `uv`, `npm` and `npx` are never taken from the project or from a relative `PATH` entry.
+- `uv`, `npm` and `npx` are never taken from a `PATH` entry that is relative or leads into
+  the project. A version manager such as asdf can still follow a project's version file
+  when dependencies are installed or TypeScript is checked.
 - Quotes in a project's folder name can no longer add rules to the macOS sandbox.
 
 ### Fixed

@@ -136,10 +136,51 @@ async def test_a_broken_workspace_with_the_real_uv(tmp_path: Path) -> None:
         await project_environment(member)
 
 
-async def test_a_pyproject_for_tool_settings_only_is_no_project(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n")
-    environment = _environment(tmp_path / ".venv")
-    assert await project_environment(tmp_path) == environment
+TABLE, UNMANAGED = '[project]\nname = "x"\nversion = "0"\n', "[tool.uv]\nmanaged = false\n"
+MEMBERS = '[tool.uv.workspace]\nmembers = ["inner"]\n'
+
+
+@pytest.mark.parametrize("setting", [None, "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"])
+@pytest.mark.parametrize(
+    ("outer", "inner"),
+    [
+        pytest.param(None, None, id="no-project"),
+        pytest.param(TABLE, None, id="project-above"),
+        pytest.param("[tool.ruff]\n", None, id="settings-only"),
+        pytest.param(TABLE + UNMANAGED, None, id="unmanaged"),
+        pytest.param(UNMANAGED, None, id="unmanaged-without-a-table"),
+        pytest.param(MEMBERS, TABLE, id="member"),
+        pytest.param(MEMBERS, TABLE + UNMANAGED, id="unmanaged-member"),
+        pytest.param(UNMANAGED + MEMBERS, TABLE, id="member-of-unmanaged"),
+    ],
+)
+async def test_the_answer_is_what_uv_run_uses(
+    tmp_path: Path, monkeypatch, outer: str | None, inner: str | None, setting: str | None
+) -> None:
+    folder = tmp_path / "outer" / "inner"
+    folder.mkdir(parents=True)
+    for path, text in ((folder.parent, outer), (folder, inner)):
+        if text is not None:
+            (path / "pyproject.toml").write_text(text)
+    other = tmp_path / "other"
+    for environment in (folder.parent / ".venv", other):
+        subprocess.run(["uv", "venv", "--quiet", str(environment)], check=True, timeout=60)
+    if setting:
+        monkeypatch.setenv(setting, str(other))
+
+    answer = await project_environment(folder)
+    # `uv run` makes a missing environment, so it comes second.
+    run = subprocess.run(
+        ["uv", "run", "--no-sync", "python", "-c", "import sys; print(sys.prefix)"],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    used = Path(run.stdout.strip())
+
+    assert answer is not None and answer.resolve() == used.resolve()
 
 
 async def test_validate_really_uses_an_environment_elsewhere(tmp_path: Path, monkeypatch) -> None:

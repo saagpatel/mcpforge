@@ -23,6 +23,7 @@ def _command_version(command: str, *args: str) -> dict[str, Any]:
         result = subprocess.run(
             [path, *args],
             env=program_env(),
+            cwd=os.path.abspath(os.sep),  # a version manager's shim reads files in this folder
             capture_output=True,
             text=True,
             timeout=10,

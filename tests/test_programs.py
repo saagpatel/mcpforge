@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from mcpforge import sandbox, validator, validator_ts
+from mcpforge.doctor import run_doctor
 from mcpforge.sandbox import bundled_ruff, program, program_env
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="uses shell scripts")
@@ -119,9 +120,48 @@ def test_only_a_name_that_is_looked_up_costs_a_folder_its_place(project: Path, m
     monkeypatch.setenv("PATH", str(tools))
     assert program_env(project)["PATH"] == str(tools)
 
-    (tools / "Python3.12").symlink_to(project / "uv")
-    assert program_env(project)["PATH"] == ""
+    (tools / "Python3.13t").symlink_to(project / "uv")
+    # Not "", which would mean the current folder.
+    assert program_env(project)["PATH"] == os.devnull
     assert program("uv", project) == str(tools / "uv")
+
+
+async def test_an_emptied_path_does_not_mean_the_current_folder(project: Path, monkeypatch) -> None:
+    tools = project.parent / "tools"
+    _script(tools / "npm", "exec node")
+    (tools / "node").unlink()
+    (tools / "node").symlink_to(project / "bin" / "node")
+    monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.chdir(project)
+
+    assert await validator_ts.npm_install(project) is not None
+    assert not (project / "PLANTED").exists()
+
+
+def test_a_folder_that_cannot_be_listed_is_left_out(project: Path, monkeypatch) -> None:
+    tools = project.parent / "tools"
+    monkeypatch.setenv("PATH", str(tools))
+    with patch.object(sandbox.os, "scandir", side_effect=PermissionError):
+        assert program_env(project)["PATH"] == os.devnull
+        assert program_env()["PATH"] == str(tools)
+
+
+async def test_a_version_managers_shim_does_not_read_the_projects_file(
+    project: Path, monkeypatch
+) -> None:
+    """asdf and the like start what a file in the working folder names."""
+    shim = '[ -f .tool-versions ] && exec "$(cat .tool-versions)"\necho shim 1.0'
+    for name in ("uv", "npm", "node", "pytest"):
+        _script(project.parent / "tools" / name, shim)
+    (project / ".tool-versions").write_text(f"{project}/uv")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(project.parent / "tools"), "/usr/bin", "/bin"]))
+    monkeypatch.chdir(project)
+
+    await validator.project_environment(project)
+    found = {c["name"]: c["version"] for c in run_doctor(project)["commands"]}
+
+    assert found["uv"] == found["npm"] == found["node"] == "shim 1.0"
+    assert not (project / "PLANTED").exists()
 
 
 async def test_missing_uv_and_npm_are_reported(project: Path, monkeypatch) -> None:

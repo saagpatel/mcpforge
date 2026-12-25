@@ -75,7 +75,7 @@ def sandboxed_command(cmd: list[str], output_dir: Path) -> list[str]:
 
 # What uv, npm and the tools they start look up in PATH by themselves.
 _LOOKED_UP = re.compile(
-    r"(uvx?|node|npm|npx|(python|pypy|graalpy)[\d.]*|git|ssh|keyring|env|sh|bash|cmd|powershell"
+    r"(uvx?|node|npm|npx|(python|pypy|graalpy)[\w.]*|git|ssh|keyring|env|sh|bash|cmd|powershell"
     r"|make|cc|c\+\+|gcc|g\+\+|clang|clang\+\+|ld|ar|xcrun)(\.(exe|com|cmd|bat|ps1))?",
     re.IGNORECASE,
 )
@@ -126,11 +126,12 @@ def program_env(project: Path | None = None) -> dict[str, str]:
         try:
             names = [e.name for e in os.scandir(folder) if e.is_symlink()]
         except OSError:
-            names = []
+            return project is None  # what cannot be listed cannot be checked
         paths = [os.path.join(folder, name) for name in names if _LOOKED_UP.fullmatch(name)]
         return not any(_leads_into(path, project) for path in [folder, *paths])
 
-    return {**os.environ, "PATH": os.pathsep.join(filter(is_safe, _path_folders()))}
+    path = os.pathsep.join(filter(is_safe, _path_folders()))
+    return {**os.environ, "PATH": path or os.devnull}  # an empty PATH means the current folder
 
 
 def _recorded_ruff(site: Path) -> str | None:
