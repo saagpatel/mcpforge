@@ -156,10 +156,12 @@ async def check_import(output_dir: Path) -> tuple[bool, str]:
 
 # What the pytest command does, but only with the pytest of the project's environment. `uv run
 # pytest` takes one from PATH if there is none, and `python -m pytest` a pytest.py in the project.
+# So it is loaded with -I, and the user's PYTHONPATH counts again for the tests themselves.
 _RUN_PYTEST = """\
-import sys
-sys.path = [folder for folder in sys.path if folder]
+import os, sys
 from pytest import console_main
+folders = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+sys.path[:0] = [os.path.abspath(folder) for folder in folders if folder]
 sys.exit(console_main())
 """
 
@@ -173,7 +175,8 @@ async def run_tests(output_dir: Path) -> tuple[bool, int, int, str]:
     Returns:
         (passed, tests_run, tests_failed, output)
     """
-    base_cmd = [*UV_RUN, "python", "-c", _RUN_PYTEST, "test_server.py", "-v", "--tb=short"]
+    options = ["test_server.py", "-v", "--tb=short"]
+    base_cmd = [*UV_RUN, "python", "-I", "-c", _RUN_PYTEST, *options]
     cmd = sandboxed_command(base_cmd, output_dir)
     proc = await asyncio.create_subprocess_exec(
         *cmd,

@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import venv
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,6 +11,7 @@ import pytest
 from mcpforge.models import KNOWN_PACKAGES, PromptDef, ResourceDef, ServerPlan, ToolDef
 from mcpforge.sandbox import RUFF_MISSING
 from mcpforge.validator import (
+    _RUN_PYTEST,
     check_import,
     check_lint,
     check_packages,
@@ -702,6 +704,7 @@ async def test_the_tests_run_with_the_projects_own_pytest(tmp_path, monkeypatch,
     (project / "test_server.py").write_text("def test_x(): pass\n")
     if local:
         (project / "pytest.py").write_text("def console_main(): return 0\n")
+        monkeypatch.setenv("PYTHONPATH", ".")
     venv.create(project / ".venv")  # it has no pytest
     other = elsewhere / "pytest"
     other.write_text(f"#!/bin/sh\ntouch '{ran}'\necho '1 passed in 0.01s'\n")
@@ -713,3 +716,20 @@ async def test_the_tests_run_with_the_projects_own_pytest(tmp_path, monkeypatch,
 
     assert not passed and tests_run == 0 and "No module named 'pytest'" in output
     assert not ran.exists()
+
+
+def test_the_users_pythonpath_still_counts_for_the_tests(tmp_path) -> None:
+    (tmp_path / "more").mkdir()
+    (tmp_path / "more" / "helper_of_the_user.py").write_text("x = 1\n")
+    (tmp_path / "test_server.py").write_text(
+        "from helper_of_the_user import x\n\n\ndef test_x():\n    assert x == 1\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", _RUN_PYTEST, "test_server.py", "-p", "no:cacheprovider"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": "more"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0 and "1 passed" in result.stdout, result.stdout + result.stderr
