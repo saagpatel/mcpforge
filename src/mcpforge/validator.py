@@ -15,7 +15,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from mcpforge.models import KNOWN_PACKAGES, NO_TEST_RESULT, ServerPlan, ValidationResult
+from mcpforge.models import KNOWN_PACKAGES, NO_FAILED_TEST, ServerPlan, ValidationResult
 from mcpforge.sandbox import RUFF_MISSING, UV_RUN, ruff_command, ruff_env, sandboxed_command
 from mcpforge.security import check_security
 
@@ -348,8 +348,8 @@ async def validate_server(
 
     # Layer 4: Tests
     tests_passed, tests_run, tests_failed, test_output = await run_tests(output_dir)
-    if not tests_passed and tests_run == 0:
-        errors.append(NO_TEST_RESULT)
+    if not tests_passed and tests_failed == 0:
+        errors.append(NO_FAILED_TEST)
 
     return ValidationResult(
         syntax_ok=True,
