@@ -21,7 +21,8 @@ and the fix below.
   without signing in. The file can come with any project you start the server in.
   The server no longer reads options from it.
   - Affected: 0.3.4 and the 0.4.0 tag, both confirmed. Earlier versions start the server
-    the same way. The `mcpforge` command itself doesn't read the file.
+    the same way. The `mcpforge` command itself doesn't start a server, so the file can't
+    open it to the network.
   - Until you update: set `FASTMCP_ENV_FILE=/dev/null` in the server's environment (in
     your MCP client's settings), or start it only in folders whose `.env` you know.
   - If you set FastMCP options in a `.env` on purpose: use real environment variables, or
