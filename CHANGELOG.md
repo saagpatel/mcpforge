@@ -37,15 +37,14 @@ change is that new servers and every bundled example now ask for
 
 - FastMCP is now `>=3.4.10,<4` in the package, both generated-project templates,
   `fastmcp.json`, and every example. The lock file changed only for this.
-- `mcpforge inspect` now lists every Python tool decorator, including ones with
-  literal or positional names, and reports an `uncertain` entry for any other
-  place a tool might be registered (for example an alias or a lookup by name).
-  It still lists plain `@mcp.tool` functions when a file does not parse.
+- `mcpforge inspect` lists every function under a decorator called `tool`, on any
+  object. `tools.unsure` holds the names it cannot settle from the decorator, and
+  `tools.parse_error` says why a file could not be parsed.
 - The README shows the safe `mcp-audit check` command first.
 - Release builds are reproducible: the publish workflow rebuilds from a fresh
   clone, compares checksums, writes a software bill of materials and signs build
   provenance. A new check runs the same steps on pull requests.
-- One uv pin (`>=0.13.9,<0.14`) across the repository and CI. `make check` runs
+- CI uses uv 0.13.9, and the repository accepts 0.13.0 or newer. `make check` runs
   every local check in one command.
 - Repository housekeeping: Cursor Cloud environment, privacy cleanup of
   home-directory paths in docs, and workflow permission and action pinning.
@@ -75,6 +74,9 @@ change is that new servers and every bundled example now ask for
   cancellation.
 - The interactive OpenAPI flow creates its client before refinement.
 - The reproducibility checker reports build failures with exit code 2.
+- Validation works on Macs where uv keeps its cache outside the project: the
+  sandboxed import check and tests use a cache inside the project folder, so valid
+  servers are no longer reported as invalid.
 - `ruff` is now a runtime dependency. Validation runs it through the installed
   interpreter, so a plain install reported every generated server (including the
   demo) as failing lint.

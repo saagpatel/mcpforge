@@ -13,10 +13,10 @@
 
 ## Setup
 
-- Python is pinned by `.python-version` to 3.12.15.
-- uv 0.13.9 or any later 0.13.x is required by `pyproject.toml`; CI pins exactly 0.13.9.
+- Python is set by `.python-version` to the 3.12 line.
+- Use uv 0.13.9 or newer; `pyproject.toml` accepts 0.13.0. CI pins exactly 0.13.9.
 - Run `make setup` to install the locked dependencies.
-- The `.cursor/environment.json` setup uses `.cursor/install.sh`, which pins Python 3.12.15 and uv 0.13.9, syncs from `uv.lock`, and runs credential-free checks. Do not copy local credentials or configuration into Cloud. Hosted generation checks remain opt-in.
+- The `.cursor/environment.json` setup uses `.cursor/install.sh`, which uses Python 3.12 and uv 0.13.9, syncs from `uv.lock`, and runs credential-free checks. Do not copy local credentials or configuration into Cloud. Hosted generation checks remain opt-in.
 - For Codex Cloud, use the portable [MCP Forge Cloud workflow skill](.agents/skills/mcpforge-cloud-workflow/SKILL.md). Follow supplied startup instructions and use the existing isolated task checkout. Prepared startup permits authorized source edits and commits. Refresh installation only when the supplied procedure requires it; do not upgrade dependencies or change locks to bypass startup failures.
 
 ## Checks
@@ -28,6 +28,7 @@
 
 ## Boundaries
 
+- Proof pictures and recordings use made-up data, never a real desktop, account or portfolio.
 - Generated MCP servers can widen local tool reach. Review generated code before installing it or wiring it into clients.
 - Do not read provider keys, `.env` files, keychains, OAuth stores, browser profiles, raw logs, private transcripts, or credential-bearing configs.
 - Cursor Cloud uses repo-local `.cursor/environment.json`; keep Cloud secrets in its environment-scoped Secrets settings only when explicitly authorized. Hosted generation checks stay opt-in.
