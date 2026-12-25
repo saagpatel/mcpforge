@@ -1,0 +1,70 @@
+{
+  "name": "Items",
+  "slug": "items",
+  "description": "Items",
+  "version": "0.1.0",
+  "tools": [
+    {
+      "name": "list_items",
+      "description": "GET /items Pagination parameters: cursor.",
+      "params": [
+        {
+          "name": "cursor",
+          "type": "str",
+          "description": "",
+          "required": false,
+          "default": null,
+          "location": "query",
+          "media_type": null
+        }
+      ],
+      "return_type": "dict",
+      "is_async": true,
+      "error_cases": [],
+      "tags": [],
+      "method": "GET",
+      "path": "/items",
+      "auth": null,
+      "auth_scheme": null,
+      "auth_env_var": null,
+      "auth_location": null,
+      "auth_parameter_name": null,
+      "retry_safe": true
+    },
+    {
+      "name": "create_item",
+      "description": "POST /items",
+      "params": [],
+      "return_type": "dict",
+      "is_async": true,
+      "error_cases": [],
+      "tags": [],
+      "method": "POST",
+      "path": "/items",
+      "auth": null,
+      "auth_scheme": null,
+      "auth_env_var": null,
+      "auth_location": null,
+      "auth_parameter_name": null,
+      "retry_safe": false
+    }
+  ],
+  "resources": [],
+  "prompts": [],
+  "env_vars": [
+    "REQUEST_TIMEOUT_SECONDS"
+  ],
+  "external_packages": [
+    "httpx"
+  ],
+  "transport": "streamable-http",
+  "auth": null,
+  "auth_profile": null,
+  "middleware_profiles": [],
+  "openapi_metadata": {
+    "source": "openapi",
+    "tags": [],
+    "security_schemes": [],
+    "servers": []
+  }
+}

@@ -1,5 +1,8 @@
 """Tests for mcpforge Pydantic data models."""
 
+import json
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -327,3 +330,62 @@ class TestKnownPackages:
     def test_check_unknown_packages_all_known(self):
         unknown = ServerPlan.check_unknown_packages(["httpx", "redis", "pydantic"])
         assert unknown == []
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _saved_plan(version: str) -> dict:
+    """A plan written by the code of that tag."""
+    return json.loads((FIXTURES / f"plan-{version}.json").read_text(encoding="utf-8"))
+
+
+class TestPlansFromEarlierVersions:
+    def test_v034_plan_keeps_every_value(self):
+        saved = _saved_plan("v0.3.4")
+        loaded = ServerPlan.model_validate(saved).model_dump()
+        for tool, saved_tool in zip(loaded["tools"], saved["tools"], strict=True):
+            assert {key: tool[key] for key in saved_tool} == saved_tool
+        assert {key: loaded[key] for key in saved if key != "tools"} == {
+            key: saved[key] for key in saved if key != "tools"
+        }
+
+    @pytest.mark.parametrize("field", ["pagination", "failure_contract"])
+    def test_v040_contracts_are_refused_with_a_way_out(self, field):
+        saved = _saved_plan("v0.4.0")
+        other = {"pagination": "failure_contract", "failure_contract": "pagination"}[field]
+        for tool in saved["tools"]:
+            tool.pop(other, None)
+        assert any(field in tool for tool in saved["tools"])
+        with pytest.raises(ValidationError) as caught:
+            ServerPlan.model_validate_json(json.dumps(saved))
+        message = str(caught.value)
+        assert f"sets {field!r}" in message
+        for hint in ("not in 0.4.1", "planned for 0.5.0", "Remove the fields", "v0.4.0 tag"):
+            assert hint in message
+
+    def test_v040_plan_loads_after_removing_the_fields(self):
+        saved = _saved_plan("v0.4.0")
+        for tool in saved["tools"]:
+            tool.pop("pagination", None)
+            tool.pop("failure_contract", None)
+        assert ServerPlan.model_validate(saved).model_dump() == saved
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            True,
+            "cursor",
+            {},
+            {"style": "cursor", "param": "after"},
+            {"pattern": "keyset"},
+            {"retryable": True},
+        ],
+    )
+    @pytest.mark.parametrize("field", ["pagination", "failure_contract"])
+    def test_null_and_invented_fields_are_ignored(self, field, value):
+        saved = _saved_plan("v0.3.4")
+        plain = ServerPlan.model_validate(saved)
+        saved["tools"][0][field] = value
+        assert ServerPlan.model_validate(saved) == plain

@@ -1,8 +1,9 @@
 """Pydantic data models for mcpforge."""
 
 import re
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 KNOWN_PACKAGES: frozenset[str] = frozenset(
     {
@@ -69,6 +70,22 @@ class ToolParam(BaseModel):
     media_type: str | None = None
 
 
+class _FailureContractV040(BaseModel):
+    """What the v0.4.0 tag accepted as a tool's `failure_contract`."""
+
+    retryable: bool
+    partial_result_allowed: bool
+
+
+class _PaginationV040(BaseModel):
+    """What the v0.4.0 tag accepted as a tool's `pagination`."""
+
+    pattern: Literal["cursor", "offset", "page_token"]
+    page_size: int = Field(default=50, ge=1, le=1000)
+    order_key: str = "id"
+    id_key: str = "id"
+
+
 class ToolDef(BaseModel):
     """Definition of a single MCP tool to generate."""
 
@@ -95,6 +112,32 @@ class ToolDef(BaseModel):
     destructive_hint: bool | None = None
     idempotent_hint: bool | None = None
     open_world_hint: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_v040_contracts(cls, data: object) -> object:
+        """Don't silently drop contracts from a plan that the v0.4.0 tag saved.
+
+        Other values were never valid there, for example a field that a model made
+        up. They are ignored like any unknown field.
+        """
+        if not isinstance(data, dict):
+            return data
+        for name, shape in (
+            ("failure_contract", _FailureContractV040),
+            ("pagination", _PaginationV040),
+        ):
+            try:
+                shape.model_validate(data.get(name))
+            except ValidationError:
+                continue
+            raise ValueError(
+                f"tool {data.get('name')!r} sets {name!r}, which only the v0.4.0 tag supports. "
+                "These contracts are not in 0.4.1; they are planned for 0.5.0. Remove the "
+                "fields 'failure_contract' and 'pagination' from the plan, or stay on the "
+                "v0.4.0 tag."
+            )
+        return data
 
 
 class ResourceDef(BaseModel):
