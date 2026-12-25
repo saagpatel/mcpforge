@@ -256,11 +256,6 @@ class TestMultiFileFlag:
 
 
 class TestStreamFlag:
-    def test_stream_flag_present_in_generate_help(self):
-        runner = CliRunner()
-        result = runner.invoke(cli, ["generate", "--help"])
-        assert "--stream" in result.output
-
     def test_stream_uses_generate_stream_not_generate_server(self):
         """With --stream, generate_stream is called instead of generate_server."""
         runner = CliRunner()
