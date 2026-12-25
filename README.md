@@ -7,9 +7,9 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/saagpatel/mcpforge/ci.yml?style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/saagpatel/mcpforge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](https://github.com/saagpatel/mcpforge/blob/main/LICENSE)
 
-> ### One English sentence in. A tested, spec-free FastMCP 3.x server out.
+> ### One English sentence in. A tested, spec-free FastMCP 4 server out.
 
-**mcpforge** turns a plain-English description into a complete FastMCP 3.x MCP server — tools, Pydantic input validation, error handling, a pytest suite, run config, and client setup docs — all wired together and ready to inspect, validate, and install. There's no MCP schema or protocol boilerplate to hand-write: the sentence is the spec. You write it; Claude writes the implementation; mcpforge runs the generated test suite and validators before you ever run it.
+**mcpforge** turns a plain-English description into a complete FastMCP 4 MCP server — tools, Pydantic input validation, error handling, a pytest suite, run config, and client setup docs — all wired together and ready to inspect, validate, and install. There's no MCP schema or protocol boilerplate to hand-write: the sentence is the spec. You write it; Claude writes the implementation; mcpforge runs the generated test suite and validators before you ever run it.
 
 ## ⚡ 60-second start
 
@@ -145,7 +145,7 @@ Workspace paths are resolved against `MCPFORGE_WORKSPACE` and confined to it. Pr
 
 - **Plain-English generation** — describe your server in natural language; Claude writes the implementation
 - **Complete project scaffold** — tools, Pydantic input models, error handling, `pyproject.toml`, and a pytest suite generated together
-- **FastMCP 3.x native** — output uses modern FastMCP decorators and transport configuration, not raw MCP protocol boilerplate
+- **FastMCP 4 native** — output uses modern FastMCP decorators and transport configuration, not raw MCP protocol boilerplate
 - **Validate before running** — `mcpforge validate` runs syntax, security, lint, import, and pytest checks against generated servers
 - **Iterate safely** — `mcpforge update` modifies an existing generated server and backs up changed files before writing
 - **Discover generated servers** — `mcpforge list` finds mcpforge-generated projects in a workspace
@@ -242,7 +242,7 @@ still lists recognizable standalone `@mcp.tool` declarations using a regex fallb
 |-------|------------|
 | Language | Python 3.12+ |
 | Generation | Anthropic Claude via `anthropic` SDK; OpenAI and OpenRouter via `openai` SDK (included by default) |
-| MCP framework | FastMCP 3.x |
+| MCP framework | FastMCP 4 |
 | CLI | Click 8 |
 | Templates | Jinja2 |
 | Validation | Pydantic v2 |
@@ -261,13 +261,13 @@ make check
 
 ## Architecture
 
-The `generate` command sends the user's description to Claude with a structured prompt that includes FastMCP 3.x idioms and a tool-schema contract. Claude returns a JSON plan (tool names, signatures, and descriptions) that mcpforge validates against a Pydantic model before rendering through Jinja2 templates into a complete project directory. The generated project is then validated with syntax checks, security scanning, ruff linting, import checks, and pytest execution. The `update` command reads an existing generated server, asks Claude for a targeted modification, writes backups for changed files, and validates the result.
+The `generate` command sends the user's description to Claude with a structured prompt that includes FastMCP 4 idioms and a tool-schema contract. Claude returns a JSON plan (tool names, signatures, and descriptions) that mcpforge validates against a Pydantic model before rendering through Jinja2 templates into a complete project directory. The generated project is then validated with syntax checks, security scanning, ruff linting, import checks, and pytest execution. The `update` command reads an existing generated server, asks Claude for a targeted modification, writes backups for changed files, and validates the result.
 
 ## Status
 
 ### Stack
 
-The current package version is 0.4.0, published to PyPI as `fastmcp-builder`. It keeps generated servers and every example on FastMCP 3.4.10 up to, but not including, 4. Version 0.3.4 added a `fastmcp-builder` console-script alias and corrected the registry metadata. Version 0.3.3 added `mcpforge demo`, the OpenRouter provider, and MCP Registry metadata. The project targets Python 3.12+ and FastMCP 3.x. The repository toolchain pins Python 3.12.15 and requires uv 0.13.9 or any later 0.13.x.
+The current package version is 0.4.0, published to PyPI as `fastmcp-builder`. It keeps generated servers and every example on FastMCP 3.4.10 up to, but not including, 4. Version 0.3.4 added a `fastmcp-builder` console-script alias and corrected the registry metadata. Version 0.3.3 added `mcpforge demo`, the OpenRouter provider, and MCP Registry metadata. The project targets Python 3.12+ and FastMCP 4. The repository toolchain pins Python 3.12.15 and requires uv 0.13.9 or any later 0.13.x.
 
 ### Known risks
 

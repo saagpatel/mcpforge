@@ -121,7 +121,9 @@ class RawSession:
         return await self.request("tools/call", {"name": name, "arguments": arguments})
 
     async def list_resources(self, cursor=None):
-        return await self.request("resources/list", {"cursor": cursor} if cursor is not None else {})
+        return await self.request(
+            "resources/list", {"cursor": cursor} if cursor is not None else {}
+        )
 
     async def read_resource(self, uri):
         return await self.request("resources/read", {"uri": uri})

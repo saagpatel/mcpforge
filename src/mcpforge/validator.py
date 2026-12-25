@@ -15,6 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from mcpforge.fastmcp4_names import check_project_files
 from mcpforge.models import KNOWN_PACKAGES, ServerPlan, ValidationResult
 from mcpforge.sandbox import sandboxed_command
 from mcpforge.security import check_security
@@ -278,6 +279,17 @@ async def validate_server(
     dangerous = [f for f in security_findings if f.startswith("DANGEROUS:")]
     errors.extend(security_findings)
     if dangerous:
+        return ValidationResult(
+            syntax_ok=True,
+            lint_errors=[],
+            import_ok=False,
+            errors=errors,
+        )
+
+    # Layer 1.6: names FastMCP 4 removed or changed (stale code would fail at run time)
+    removed = [str(finding) for finding in check_project_files(output_dir)]
+    if removed:
+        errors.extend(removed)
         return ValidationResult(
             syntax_ok=True,
             lint_errors=[],

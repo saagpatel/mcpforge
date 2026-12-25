@@ -18,7 +18,7 @@ def _redact_secrets(text: str) -> str:
     return _SECRET_PATTERN.sub("[REDACTED]", text)
 
 
-_FULL_REWRITE_PROMPT = """The following FastMCP 3.x server.py has errors.
+_FULL_REWRITE_PROMPT = """The following FastMCP 4 server.py has errors.
 Fix ALL errors and return ONLY the corrected Python code.
 No markdown fences, no explanation.
 
@@ -32,7 +32,7 @@ No markdown fences, no explanation.
 {code}
 </source_code>"""
 
-_SURGICAL_PROMPT = """Fix the following broken Python function(s) from a FastMCP 3.x server.
+_SURGICAL_PROMPT = """Fix the following broken Python function(s) from a FastMCP 4 server.
 Return ONLY the fixed function(s) — no imports, no class definitions, no explanation,
 no markdown fences. Preserve function signatures exactly.
 

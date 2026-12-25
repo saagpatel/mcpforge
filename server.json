@@ -2,7 +2,7 @@
 	"$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
 	"name": "io.github.saagpatel/mcpforge",
 	"title": "mcpforge",
-	"description": "Generate complete, tested FastMCP 3.x MCP servers from one plain-English sentence.",
+	"description": "Generate complete, tested FastMCP 4 MCP servers from one plain-English sentence.",
 	"repository": {
 		"url": "https://github.com/saagpatel/mcpforge",
 		"source": "github"

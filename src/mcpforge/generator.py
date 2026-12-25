@@ -16,7 +16,7 @@ async def generate_server(
     client: AnthropicClient,
     template_hint: str = "",
 ) -> str:
-    """Generate FastMCP 3.x server.py source code from a ServerPlan."""
+    """Generate FastMCP 4 server.py source code from a ServerPlan."""
     system_prompt = load_prompt("generator")
     if template_hint:
         system_prompt = f"{system_prompt}\n\n## Template Guidance\n\n{template_hint}"
