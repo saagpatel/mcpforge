@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python validation chooses one environment and runs the import check and the tests with
   its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
   reported; a `pytest` from elsewhere on `PATH` could run before. The result names the
-  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps.
+  environment. `PYTHONPATH` and `PYTHONHOME` are not passed on to these two steps, and
+  a file named in `UV_ENV_FILE` is no longer read: export those variables instead.
 
 ### Fixed
 

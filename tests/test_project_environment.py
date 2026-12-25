@@ -73,6 +73,7 @@ def _venv(path: Path) -> Path:
         pytest.param(WORKSPACE + 'exclude = ["mid/inner"]\n', None, TABLE, id="excluded"),
         pytest.param(WORKSPACE + 'exclude = ["mid"]\n', None, TABLE, id="parent-excluded"),
         pytest.param(WORKSPACE, TABLE, TABLE, id="project-between"),
+        pytest.param(WORKSPACE, None, "[dependency-groups]\ndev = []\n", id="no-project-table"),
     ],
 )
 async def test_the_choice_is_where_uv_sync_installs(
@@ -128,8 +129,16 @@ async def test_what_cannot_be_used_is_reported(tmp_path: Path, monkeypatch) -> N
 
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "active")
     assert project_environment(tmp_path) == tmp_path / "active"
+    # A plain Python installation, as in a container, has no pyvenv.cfg.
+    (tmp_path / "active" / "pyvenv.cfg").unlink()
+    assert project_environment(tmp_path) == tmp_path / "active"
     _python(tmp_path / "active").unlink()
-    with pytest.raises(ValueError, match="active"):
+    with pytest.raises(ValueError, match="active.*UV_PROJECT_ENVIRONMENT names this folder"):
+        project_environment(tmp_path)
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT")
+    (tmp_path / ".venv").unlink()
+    (_venv(tmp_path / ".venv") / "pyvenv.cfg").unlink()
+    with pytest.raises(ValueError, match="No installed Python environment"):
         project_environment(tmp_path)
 
     for broken in (

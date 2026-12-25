@@ -486,4 +486,8 @@ def test_brackets_in_names_and_messages_are_shown(tmp_path) -> None:
             _display_results(_mock_plan(), outcome, folder, False)
             assert console.export_text().count(str(folder)) == 2
             CliRunner().invoke(cli, ["validate", str(folder)])
-            assert outcome.errors[0] in console.export_text()
+            shown = console.export_text()
+            assert outcome.errors[0] in shown
+            assert (f"Environment: {folder}" in shown) == (outcome is result)
+            CliRunner().invoke(cli, ["init", "x", "--output", str(folder), "--force"])
+            assert console.export_text().count(str(folder)) == 2

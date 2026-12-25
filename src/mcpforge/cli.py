@@ -285,7 +285,7 @@ async def _run_generate(
         # Stage 3: Write files
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server_ts(plan, server_code, test_code, output_path, force=force)
-        console.print(f"[dim]Written to {output_path}[/dim]")
+        console.print(f"[dim]Written to {escape(str(output_path))}[/dim]")
 
         # Stage 4: Validate only when execution is allowed (no self-heal for TS).
         if no_execute:
@@ -316,7 +316,7 @@ async def _run_generate(
 
             output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
             write_server_multi(plan, files, test_code, output_path, force=force)
-            console.print(f"[dim]Written to {output_path} ({len(files)} files)[/dim]")
+            console.print(f"[dim]Written to {escape(str(output_path))} ({len(files)} files)[/dim]")
 
             # Plan-to-code conformance check
             main_code = files.get("server.py", "")
@@ -398,7 +398,7 @@ async def _run_generate(
         # Stage 3: Write files
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server(plan, server_code, test_code, output_path, force=force)
-        console.print(f"[dim]Written to {output_path}[/dim]")
+        console.print(f"[dim]Written to {escape(str(output_path))}[/dim]")
 
         # Plan-to-code conformance check
         conformance_warnings = check_plan_conformance(server_code, plan)
@@ -483,7 +483,7 @@ async def _run_update(
 
     (output_dir / "server.py").write_text(server_code, encoding="utf-8")
     (output_dir / "test_server.py").write_text(test_code, encoding="utf-8")
-    console.print(f"[dim]Updated {output_dir / 'server.py'}[/dim]")
+    console.print(f"[dim]Updated {escape(str(output_dir / 'server.py'))}[/dim]")
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Installing dependencies (uv sync)...", total=None)
@@ -1290,5 +1290,5 @@ def init(
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(1)
 
-    console.print(f"[green]✓[/green] Scaffolded [bold]{name}[/bold] at {output_path}")
-    console.print(f"[dim]cd {output_path} && uv sync && uv run pytest[/dim]")
+    console.print(f"[green]✓[/green] Scaffolded [bold]{name}[/bold] at {escape(str(output_path))}")
+    console.print(f"[dim]cd {escape(str(output_path))} && uv sync && uv run pytest[/dim]")

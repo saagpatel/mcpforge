@@ -85,8 +85,8 @@ def check_packages(plan: ServerPlan) -> str | None:
     return None
 
 
-def _workspace(folder: Path) -> dict[str, list[str]] | None:
-    """The [tool.uv.workspace] table of the folder's pyproject.toml, if it has one."""
+def _tables(folder: Path) -> tuple[bool, dict[str, list[str]] | None]:
+    """Of the folder's pyproject.toml: has it a [project], and its [tool.uv.workspace]."""
     path = folder / "pyproject.toml"
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -96,7 +96,7 @@ def _workspace(folder: Path) -> dict[str, list[str]] | None:
             raise ValueError("workspace members and exclude have to be lists of strings")
     except (OSError, ValueError, AttributeError, RecursionError) as exc:
         raise ValueError(f"Cannot read {path}: {exc}") from exc
-    return workspace
+    return "project" in data, workspace
 
 
 def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
@@ -116,8 +116,9 @@ def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
 def _project_root(folder: Path) -> Path | None:
     """The nearest project, or the uv workspace that lists it as a member."""
     projects = [path for path in (folder, *folder.parents) if (path / "pyproject.toml").is_file()]
-    if len(projects) > 1 and _workspace(projects[0]) is None:
-        workspace = _workspace(projects[1]) or {}
+    # uv takes only a folder with a [project] and without a workspace of its own as a member.
+    if len(projects) > 1 and _tables(projects[0]) == (True, None):
+        workspace = _tables(projects[1])[1] or {}
         parts = projects[0].relative_to(projects[1]).parts
 
         def listed(key: str) -> bool:
@@ -143,12 +144,13 @@ def project_environment(output_dir: Path) -> Path:
     Starts nothing. Raises ValueError, saying where it looked, if no environment is there."""
     folder = output_dir.resolve()
     root = _project_root(folder)
-    chosen = os.environ.get("UV_PROJECT_ENVIRONMENT")
-    if not chosen and root is None:
-        chosen = os.environ.get("VIRTUAL_ENV")
-    environment = (root or folder) / (chosen or ".venv")
+    named = os.environ.get("UV_PROJECT_ENVIRONMENT")
+    active = os.environ.get("VIRTUAL_ENV") if root is None else None
+    environment = (root or folder) / (named or active or ".venv")
     python = _python(environment)
-    if (environment / "pyvenv.cfg").is_file() and python.is_file() and os.access(python, os.X_OK):
+    # The setting can also name a plain Python installation, as in a container.
+    marked = named or (environment / "pyvenv.cfg").is_file()
+    if marked and python.is_file() and os.access(python, os.X_OK):
         return environment
     raise ValueError(
         f"No installed Python environment in {environment}. "
@@ -156,8 +158,12 @@ def project_environment(output_dir: Path) -> Path:
             "Create one there with the server's dependencies, or activate yours."
             if root is None
             else "Installing can run code from the project: review it, run `uv sync` in its "
-            "folder, then validate again. For an environment that is elsewhere, set "
-            "UV_PROJECT_ENVIRONMENT."
+            "folder, then validate again. "
+            + (
+                "UV_PROJECT_ENVIRONMENT names this folder."
+                if named
+                else "For an environment that is elsewhere, set UV_PROJECT_ENVIRONMENT."
+            )
         )
     )
 
