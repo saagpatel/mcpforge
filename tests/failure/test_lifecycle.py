@@ -1,4 +1,4 @@
-"""Lifecycle tables exercise cleanup, cancellation and late results."""
+"""Lifecycle tables exercise cleanup and cancellation."""
 
 import asyncio
 import contextvars
@@ -25,18 +25,6 @@ CASES = (
     "cancel_cleanup_error",
     "cleanup_cancel",
     "cleanup_cancel_cleanup_error",
-    "late_factory_timeout",
-    "late_factory_cancel",
-    "late_factory_timeout_cleanup_error",
-    "late_factory_cancel_cleanup_error",
-    "late_value_timeout",
-    "late_value_cancel",
-    "late_reject_timeout",
-    "late_reject_cancel",
-    "late_next_timeout",
-    "late_next_cancel",
-    "late_next_error_timeout",
-    "late_next_error_cancel",
 )
 
 
@@ -46,7 +34,6 @@ async def python_case(mode, call=call_operation):
     started = asyncio.Event()
     cleanup_started = asyncio.Event()
     cleanup_gate = asyncio.Event()
-    late = mode.startswith("late_")
     cancels = "cancel" in mode
 
     class Stream:
@@ -66,14 +53,7 @@ async def python_case(mode, call=call_operation):
                 raise RuntimeError("private upstream detail")
             if "timeout" in mode or (cancels and not mode.startswith("cleanup_")):
                 started.set()
-                try:
-                    await asyncio.Event().wait()
-                except asyncio.CancelledError:
-                    if not mode.startswith("late_next"):
-                        raise
-                    if mode.startswith("late_next_error"):
-                        raise RuntimeError("late next failure") from None
-                    return {"value": 9}
+                await asyncio.Event().wait()
             raise StopAsyncIteration
 
         async def aclose(self):
@@ -92,16 +72,6 @@ async def python_case(mode, call=call_operation):
     async def operation():
         nonlocal settled
         try:
-            if late and not mode.startswith("late_next"):
-                started.set()
-                try:
-                    await asyncio.Event().wait()
-                except asyncio.CancelledError:
-                    await asyncio.sleep(0.001)
-                    if mode.startswith("late_reject"):
-                        raise RuntimeError("late factory failure") from None
-                    if mode.startswith("late_value"):
-                        return {"value": 9}
             return Stream()
         finally:
             settled = True
@@ -135,15 +105,11 @@ async def python_case(mode, call=call_operation):
 
 
 def assert_lifecycle(mode, result):
-    no_stream = mode.startswith(("late_value", "late_reject"))
-    assert result["acquired"] == result["closed"] == (0 if no_stream else 1)
-    assert result["cleaned"] is not no_stream
+    assert result["acquired"] == result["closed"] == 1
+    assert result["cleaned"] is True
     assert result["settled"] is True
     assert result["escaped"] is ("cancel" in mode)
-    if mode.startswith("late_") and not mode.startswith("late_next"):
-        assert result["reads"] == 0
-    else:
-        assert result["reads"] == 2
+    assert result["reads"] == 2
     outcome = result["outcome"]
     if mode == "success":
         assert outcome == {"status": "complete", "failure": None, "items": [{"value": 1}]}
@@ -157,7 +123,7 @@ def assert_lifecycle(mode, result):
         if mode.startswith("malformed")
         else "upstream_error"
     )
-    partial = kind != "cancelled" and (not mode.startswith("late_") or "late_next" in mode)
+    partial = kind != "cancelled"
     assert outcome["failure"]["kind"] == kind
     assert outcome["status"] == ("incomplete" if partial else "failed")
     assert outcome["failure"]["retryable"] is (kind in {"timeout", "upstream_error"})

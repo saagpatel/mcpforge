@@ -55,6 +55,9 @@ ALLOWED_IMPORTS: frozenset[str] = frozenset(
     }
 )
 
+# anyio is allowed for its cancel scopes. These parts of it start processes.
+ANYIO_PROCESSES: frozenset[str] = frozenset({"run_process", "open_process", "to_process"})
+
 # Built-in function calls that are never safe in generated code.
 DANGEROUS_CALLS: frozenset[str] = frozenset(
     {
@@ -121,7 +124,9 @@ def check_security(code: str) -> list[str]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top_module = alias.name.split(".")[0]
-                if top_module not in ALLOWED_IMPORTS:
+                # A call through another name for anyio could not be followed.
+                renamed = top_module == "anyio" and alias.asname is not None
+                if top_module not in ALLOWED_IMPORTS or renamed or _starts_processes(alias.name):
                     findings.append(
                         f"WARNING: unknown import '{alias.name}' at line {node.lineno} "
                         f"— review before execution"
@@ -130,11 +135,17 @@ def check_security(code: str) -> list[str]:
         elif isinstance(node, ast.ImportFrom):
             if node.module:
                 top_module = node.module.split(".")[0]
-                if top_module not in ALLOWED_IMPORTS:
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+                if top_module not in ALLOWED_IMPORTS or any(map(_starts_processes, names)):
                     findings.append(
                         f"WARNING: unknown import from '{node.module}' at line {node.lineno} "
                         f"— review before execution"
                     )
+
+        # Any use, not only a call: anyio.to_process.run_sync, or run = anyio.run_process
+        elif isinstance(node, ast.Attribute):
+            if node.attr in ANYIO_PROCESSES and _resolve_attr_chain(node) == f"anyio.{node.attr}":
+                findings.append(f"DANGEROUS: use of 'anyio.{node.attr}' at line {node.lineno}")
 
         # Check function calls against denylist
         elif isinstance(node, ast.Call):
@@ -149,6 +160,12 @@ def check_security(code: str) -> list[str]:
                     findings.append(f"DANGEROUS: call to '{attr_chain}()' at line {node.lineno}")
 
     return findings
+
+
+def _starts_processes(name: str) -> bool:
+    """Whether a dotted import name is, or may hide, a part of anyio that starts processes."""
+    top_module, *parts = name.split(".")
+    return top_module == "anyio" and not (ANYIO_PROCESSES | {"*"}).isdisjoint(parts)
 
 
 def _resolve_attr_chain(node: ast.Attribute) -> str | None:
