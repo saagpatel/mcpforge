@@ -53,12 +53,16 @@ def _name_argument(decorator: ast.expr) -> tuple[str | None, bool]:
                 return None, False  # a computed key, or another mapping inside
             if key.value in _NAME_ARGUMENTS:
                 given.append(value)
+    # A literal None is the same as leaving that argument out: tool(None, name="public").
+    given = [
+        value for value in given if not (isinstance(value, ast.Constant) and value.value is None)
+    ]
     if not given:
         return None, True
     name = given[0]
     if len(given) > 1 or not isinstance(name, ast.Constant):
         return None, False
-    if name.value is None or name.value == "":
+    if name.value == "":
         return None, True
     return (name.value, True) if isinstance(name.value, str) else (None, False)
 
@@ -109,7 +113,8 @@ def _parsed_tools(tree: ast.Module) -> tuple[set[str], list[str]]:
 
     line = 1
     for node in ast.walk(tree):
-        line = getattr(node, "lineno", line)
+        # An attribute's own name stands at its end, which can be lines below its object.
+        line = getattr(node, "end_lineno" if isinstance(node, ast.Attribute) else "lineno", line)
         if isinstance(node, ast.Call) and any(kw.arg == "tools" for kw in node.keywords):
             issues.append((line, f"Line {line}: a 'tools' argument could register tools"))
         if node in listed:
@@ -174,9 +179,7 @@ def _token_issues(code: str, exempt: set[tuple[int, int]]) -> Iterator[str]:
 
 def _python_tool_names(code: str) -> tuple[list[str], list[str]]:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # about the inspected source, not about us
-            names, reasons = _parsed_tools(ast.parse(code))
+        names, reasons = _parsed_tools(ast.parse(code))
         return sorted(names), reasons
     except _UNREADABLE as exc:
         if isinstance(exc, SyntaxError):
@@ -275,7 +278,9 @@ def inspect_server(path: Path) -> dict[str, Any]:
             tools = []
             tool_issues = [f"Cannot read Python source: {exc}"]
         else:
-            tools, tool_issues = _python_tool_names(code)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # about the inspected source, not about us
+                tools, tool_issues = _python_tool_names(code)
         resources = _match_names(
             r"^@mcp\.resource\([^\n]*\)\s*\n(?:async\s+)?def\s+([a-zA-Z_][a-zA-Z0-9_]*)",
             code,

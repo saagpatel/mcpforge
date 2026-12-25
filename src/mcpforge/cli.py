@@ -1151,30 +1151,31 @@ def inspect_cmd(path: str, json_output: bool) -> None:
         _print_json(info)
         return
 
-    def counted(kind: str) -> Text:
-        # Names come from the inspected source: no markup, no terminal control characters.
-        names = [name if name.isprintable() else repr(name) for name in info[kind]["names"]]
-        return Text(f"{info[kind]['count']} ({', '.join(names) or 'none'})")
+    def shown(*parts: str) -> Text:
+        # All of it comes from the inspected project: no markup, no terminal control characters.
+        return Text(
+            ", ".join(part if part.isprintable() else repr(part) for part in parts) or "none"
+        )
 
-    table = Table(title=Text(f"mcpforge inspect: {info['name']}"))
+    def counted(kind: str) -> Text:
+        return Text(f"{info[kind]['count']} (") + shown(*info[kind]["names"]) + Text(")")
+
+    table = Table(title=Text("mcpforge inspect: ") + shown(info["name"]))
     table.add_column("Field", style="cyan")
     table.add_column("Value", overflow="fold")
-    table.add_row("Path", Text(info["path"]))
+    table.add_row("Path", shown(info["path"]))
     table.add_row("Language", info["language"])
-    table.add_row(
-        "Tool candidates" if info.get("uncertain") else "Tools",
-        counted("tools"),
-    )
+    table.add_row("Tool candidates" if info.get("uncertain") else "Tools", counted("tools"))
     for issue in info.get("uncertain", []):
-        table.add_row("Uncertain", Text(f"{issue['file']}: {issue['reason']}"))
+        table.add_row("Uncertain", shown(f"{issue['file']}: {issue['reason']}"))
     table.add_row("Resources", counted("resources"))
     table.add_row("Prompts", counted("prompts"))
     table.add_row("Tests", "present" if info["tests"]["present"] else "missing")
-    table.add_row("Env Vars", ", ".join(info["env_vars"]) or "none")
+    table.add_row("Env Vars", shown(*info["env_vars"]))
     table.add_row("Remote MCP Config Complete", "yes" if info["remote_mcp"]["ready"] else "no")
     table.add_row("Validation Ready", "yes" if info["validation_ready"] else "no")
     if info["missing_files"]:
-        table.add_row("Missing", ", ".join(info["missing_files"]))
+        table.add_row("Missing", shown(*info["missing_files"]))
     console.print(table)
 
 

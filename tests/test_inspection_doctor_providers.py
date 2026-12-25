@@ -354,6 +354,11 @@ def test_inspect_table_shows_long_and_unprintable_names(tmp_path):
     assert "\x1b" not in result.output and "\x07" not in result.output
 
 
+def test_inspect_keeps_warnings_of_a_broken_source_to_itself(tmp_path, recwarn):
+    names, _ = _inspect_source(tmp_path, "@mcp.tool\ndef f(): pass\nre.compile('\\d')\nif (\n")
+    assert (names, list(recwarn)) == (["f"], [])
+
+
 def test_inspect_keeps_warnings_about_the_source_to_itself(tmp_path, recwarn):
     names, reasons = _inspect_source(
         tmp_path, "import re\nre.compile('\\d')\n@mcp.tool\ndef f(): pass\n"
@@ -370,6 +375,35 @@ def test_inspect_prints_names_as_written(tmp_path):
     result = CliRunner().invoke(cli, ["inspect", str(tmp_path)], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     assert "2 ([blue]ping[/blue], x[/red])" in result.output
+
+
+@pytest.mark.parametrize(
+    ("arguments", "name"),
+    [
+        ("None, name='public'", "public"),
+        ("name_or_fn=None, name='public'", "public"),
+        ("'public', name=None", "public"),
+        ("None, name=None", "internal"),
+    ],
+)
+def test_inspect_reads_a_literal_none_as_left_out(tmp_path, arguments, name):
+    source = f"@mcp.tool({arguments})\ndef internal(): pass\n"
+    assert _inspect_source(tmp_path, source) == ([name], [])
+
+
+def test_inspect_names_the_line_of_the_attribute(tmp_path):
+    names, reasons = _inspect_source(tmp_path, "(\n  service\n  .add_tool(ping)\n)\n")
+    assert reasons == ["Line 3: 'add_tool' could reference a tool registration"]
+
+
+def test_inspect_escapes_the_server_name_too(tmp_path):
+    (tmp_path / "server.py").write_text("@mcp.tool\ndef f(): pass\n", encoding="utf-8")
+    config = {"mcpServers": {"evil\x1b[2J[/red]": {"command": "x"}}}
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    result = CliRunner().invoke(cli, ["inspect", str(tmp_path)], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    assert repr("evil\x1b[2J[/red]") in result.output
+    assert "\x1b" not in result.output
 
 
 def test_inspect_lists_a_bare_tool_decorator(tmp_path):
