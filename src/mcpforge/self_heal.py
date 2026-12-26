@@ -6,6 +6,7 @@ import re
 
 from mcpforge.api_client import AnthropicClient
 from mcpforge.prompts import load_prompt
+from mcpforge.update_check import with_update_check_off
 from mcpforge.utils import strip_code_fences
 
 logger = logging.getLogger(__name__)
@@ -179,7 +180,7 @@ async def attempt_fix(code: str, errors: list[str], client: AnthropicClient) -> 
             spliced = _splice_fixed_functions(code, affected, raw)
             if spliced and spliced.strip():
                 logger.debug("Self-heal: surgical patch succeeded")
-                return spliced
+                return with_update_check_off(spliced)
             logger.debug("Self-heal: surgical splice failed, falling back to full rewrite")
         except Exception:
             logger.exception("Self-heal: surgical patch LLM call failed, falling back")
@@ -198,7 +199,7 @@ async def attempt_fix(code: str, errors: list[str], client: AnthropicClient) -> 
             temperature=0.0,
         )
         fixed = strip_code_fences(raw)
-        return fixed if fixed.strip() else None
+        return with_update_check_off(fixed) if fixed.strip() else None
     except Exception:
         logger.exception("Self-heal LLM call failed")
         return None
