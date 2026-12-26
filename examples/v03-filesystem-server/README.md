@@ -189,7 +189,7 @@ Prerequisites:
 
 - Python 3.12+
 - uv
-- FastMCP 3.x
+- FastMCP 4
 
 
 Copy `.env.example` to `.env` and fill in the required values:

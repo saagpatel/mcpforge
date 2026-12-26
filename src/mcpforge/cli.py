@@ -21,6 +21,7 @@ from mcpforge.demo import WEATHER_DEMO_DESCRIPTION, load_demo_client
 from mcpforge.discovery import find_servers
 from mcpforge.doctor import run_doctor
 from mcpforge.failure import check_tool_names
+from mcpforge.fastmcp4_names import refuse_fastmcp3
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
@@ -489,6 +490,7 @@ async def _run_update(
 ) -> None:
     """Async orchestration for the update command."""
     output_dir = Path(path)
+    refuse_fastmcp3(output_dir)
     client = _create_cli_client(provider, model)
 
     console.print(Panel(escape(request), title="Update request"))

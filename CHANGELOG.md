@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The generator, multi-file generator, test generator, updater and self-heal prompts, the
+  README template and the command help now describe FastMCP 4. Each prompt lists the names
+  FastMCP 4 removed or changed and what to use instead. Test generation tells rate-limited
+  servers to lift the limits in their tests.
+- `mcpforge update` stops, before anything is sent to a model, on a project that runs on
+  FastMCP 3 (its `pyproject.toml` asks for `<4`, or FastMCP 3 is installed in its `.venv`),
+  and says how to move it first: updates are now written for FastMCP 4, and `update` does not
+  change `pyproject.toml`. The same applies to the MCP tool `update`.
 - Python servers that mcpforge writes (`generate`, `update`, self-heal, `init`, `demo`) start
   without FastMCP's banner: `mcp.run(...)` gets `show_banner=False`. FastMCP 4 otherwise asks
   pypi.org for a newer version when it shows the banner, so a start could contact a server. `FASTMCP_CHECK_FOR_UPDATES=off` switches the check off from outside, for servers
