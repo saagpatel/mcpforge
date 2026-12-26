@@ -3,6 +3,7 @@
 import asyncio
 import importlib.resources
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from mcpforge.fastmcp4_names import refuse_fastmcp3
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
+from mcpforge.labels import add_read_only_annotations, find_label_conflicts
 from mcpforge.models import (
     NO_FAILED_TEST,
     ServerPlan,
@@ -196,6 +198,16 @@ def _validation_passed(result: ValidationResult) -> bool:
     return result.is_valid and result.tests_ok
 
 
+def _warn_label_conflicts(sources: Iterable[str]) -> None:
+    """Name every tool that is labelled read only but whose code appears to write."""
+    for source in sources:
+        for tool_name, reason in find_label_conflicts(source):
+            console.print(
+                f"[yellow]Label mismatch:[/yellow] {escape(tool_name)} is labelled read only "
+                f"but {escape(reason)}. Fix the code or remove the label."
+            )
+
+
 async def _run_generate(
     description: str,
     output: str | None,
@@ -342,6 +354,10 @@ async def _run_generate(
                 test_code = await generate_tests(plan, files.get("server.py", ""), client)
                 progress.remove_task(task)
 
+            files = {
+                name: add_read_only_annotations(text, plan) if name.endswith(".py") else text
+                for name, text in files.items()
+            }
             output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
             write_server_multi(plan, files, test_code, output_path, force=force)
             console.print(f"[dim]Written to {escape(str(output_path))} ({len(files)} files)[/dim]")
@@ -351,6 +367,7 @@ async def _run_generate(
             conformance_warnings = check_plan_conformance(main_code, plan)
             for warning in conformance_warnings:
                 console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
+            _warn_label_conflicts(files.values())
 
             with Progress(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
@@ -382,6 +399,8 @@ async def _run_generate(
                     fixed = await attempt_fix(main_code, result.repair_errors, client)
                     if fixed:
                         refuse_links(output_path)
+                        fixed = add_read_only_annotations(fixed, plan)
+                        _warn_label_conflicts([fixed])
                         (output_path / "server.py").write_text(fixed, encoding="utf-8")
                         progress.update(task, description="Re-validating after self-heal...")
                         result = await validate_server(
@@ -426,6 +445,7 @@ async def _run_generate(
                 progress.remove_task(task)
 
         # Stage 3: Write files
+        server_code = add_read_only_annotations(server_code, plan)
         output_path = resolve_output_dir(output_path, root=output_root, allow_root=False)
         write_server(plan, server_code, test_code, output_path, force=force)
         console.print(f"[dim]Written to {escape(str(output_path))}[/dim]")
@@ -434,6 +454,7 @@ async def _run_generate(
         conformance_warnings = check_plan_conformance(server_code, plan)
         for warning in conformance_warnings:
             console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
+        _warn_label_conflicts([server_code])
 
         # Stage 4: Sync + Validate
         with Progress(
@@ -468,6 +489,8 @@ async def _run_generate(
                 fixed = await attempt_fix(server_code, result.repair_errors, client)
                 if fixed:
                     refuse_links(output_path)
+                    fixed = add_read_only_annotations(fixed, plan)
+                    _warn_label_conflicts([fixed])
                     (output_path / "server.py").write_text(fixed, encoding="utf-8")
                     progress.update(task, description="Re-validating after self-heal...")
                     result = await validate_server(
