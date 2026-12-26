@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-25
 
 New Python servers and every bundled Python example run on FastMCP 4 (MCP SDK 2).
 TypeScript servers are unchanged.
@@ -48,6 +48,11 @@ listed below:
   conflicts; `uv tool install fastmcp-builder` keeps it apart.
 
 ### New default model
+
+**Not yet tried with a real model:** Claude Sonnet 5.6 as the default and the new FastMCP 4
+prompts were checked with recorded answers and against Anthropic's documentation, but no real
+model has written a server with them yet. To stay on the old model, pass
+`--model claude-sonnet-4-6`; to stay on the old version, install `fastmcp-builder==0.4.1`.
 
 - The default model is now `claude-sonnet-5-6`, because `claude-sonnet-4-6` may be retired
   from February 17, 2027. It costs $2 / $10 per million tokens instead of $3 / $15. It
