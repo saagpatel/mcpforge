@@ -47,7 +47,7 @@ listed below:
 - mcpforge itself needs FastMCP 4. Installed with `pip` next to code that needs FastMCP 3 it
   conflicts; `uv tool install fastmcp-builder` keeps it apart.
 
-### Changed
+### New default model
 
 - The default model is now `claude-sonnet-5-6`, because `claude-sonnet-4-6` may be retired
   from February 17, 2027. It costs $2 / $10 per million tokens instead of $3 / $15. It
@@ -58,6 +58,9 @@ listed below:
 - `temperature` is sent only to models that are known to accept it (Claude 3.x, and Opus,
   Sonnet and Haiku 4 up to 4.6). Newer or unknown models, such as `--model claude-sonnet-5-6`,
   used to fail with a 400 and now work.
+
+### Changed
+
 - The generator, multi-file generator, test generator, updater and self-heal prompts, the
   README template and the command help now describe FastMCP 4. Each prompt lists the names
   FastMCP 4 removed or changed and what to use instead. Test generation tells rate-limited
