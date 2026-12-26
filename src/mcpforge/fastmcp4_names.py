@@ -416,11 +416,18 @@ def check_project_files(root: Path, environment: Path | None = None) -> list[Fin
     major = fastmcp_major(root, environment)
     if major is not None and major < 4:
         return []
-    skip = {"__pycache__", "node_modules", "_vendor"}
+    skip = {"__pycache__", "node_modules", "_vendor", "site-packages"}
     findings: list[Finding] = []
     for folder, subfolders, names in os.walk(root):
-        # Hidden folders hold no project code: .venv, .git and the .uv-cache of validation.
-        subfolders[:] = sorted(n for n in subfolders if n not in skip and not n.startswith("."))
+        # Hidden folders hold no project code: .venv, .git and the .uv-cache of validation. Nor
+        # does a virtual environment of any name (`uv venv venv`): it has a pyvenv.cfg.
+        subfolders[:] = sorted(
+            n
+            for n in subfolders
+            if n not in skip
+            and not n.startswith(".")
+            and not Path(folder, n, "pyvenv.cfg").exists()
+        )
         for name in sorted(names):
             file = Path(folder, name)
             if file.suffix != ".py" or not file.is_file():
