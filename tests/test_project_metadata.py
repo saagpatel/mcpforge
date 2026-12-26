@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -64,7 +65,10 @@ def test_release_version_agrees_everywhere() -> None:
     assert metadata["version"] == version
     assert [package["version"] for package in metadata["packages"]] == [version]
     assert f"The current package version is {version}," in readme
-    assert re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.M)
+    # The publish workflow runs this on the tag, and there the section needs its date.
+    waiting = "" if os.environ.get("GITHUB_REF_TYPE") == "tag" else "|Unreleased"
+    dated = rf"^## \[{re.escape(version)}\] - (?:\d{{4}}-\d{{2}}-\d{{2}}{waiting})$"
+    assert re.search(dated, changelog, re.M)
     assert (
         f"[{version}]: https://github.com/saagpatel/mcpforge/releases/tag/v{version}" in changelog
     )
