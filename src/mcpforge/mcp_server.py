@@ -1,11 +1,12 @@
 """mcpforge MCP server — expose generation capabilities as MCP tools."""
 
+import functools
 import os
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from pathlib import Path
 
 from mcpforge import __version__
-from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient
+from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient, ModelError
 from mcpforge.discovery import find_servers
 from mcpforge.doctor import run_doctor
 from mcpforge.failure import check_tool_names
@@ -54,6 +55,20 @@ finally:
     # and without one they would read the project's .env after all.
     if _chosen_env_file is None:
         del os.environ["FASTMCP_ENV_FILE"]
+
+
+def _sentence(tool: Callable[..., Awaitable[dict]]) -> Callable[..., Awaitable[dict]]:
+    """Answer with the sentence of a model problem instead of only "internal error"."""
+
+    @functools.wraps(tool)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await tool(*args, **kwargs)
+        except ModelError as exc:
+            raise ToolError(str(exc)) from exc
+
+    return wrapper
+
 
 mcp = FastMCP(
     "mcpforge",
@@ -117,6 +132,7 @@ def _plan_transport(offered: str, fallback: str, *, keep_requested: bool) -> str
 
 
 @mcp.tool
+@_sentence
 async def generate(
     description: str,
     transport: str | None = None,
@@ -245,6 +261,7 @@ async def generate(
 
 
 @mcp.tool
+@_sentence
 async def update(
     server_path: str,
     request: str,
@@ -317,6 +334,7 @@ async def validate(server_path: str) -> dict:
 
 
 @mcp.tool
+@_sentence
 async def plan(
     description: str,
     transport: str | None = None,
