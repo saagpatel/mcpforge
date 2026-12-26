@@ -18,6 +18,36 @@ def _api_status_error(status_code: int) -> anthropic.APIStatusError:
     return anthropic.APIStatusError("provider error", response=response, body=None)
 
 
+class _FakeStream:
+    """What `messages.stream(...)` returns: async context, events, final message."""
+
+    def __init__(self, texts=(), final=None, stalled=False):
+        self._texts, self._stalled = texts, stalled
+        self._final = final if final is not None else SimpleNamespace(content=[], stop_reason=None)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def _events(self):
+        if self._stalled:
+            await asyncio.Event().wait()
+        for text in self._texts:
+            yield SimpleNamespace(type="text", text=text)
+
+    def __aiter__(self):
+        return self._events()
+
+    async def get_final_message(self):
+        return self._final
+
+
+def _stream(texts=(), final=None, stalled=False):
+    return MagicMock(return_value=_FakeStream(texts, final, stalled))
+
+
 class StructuredSmoke(BaseModel):
     """Tiny response model for deterministic structured-output smoke tests."""
 
@@ -58,7 +88,9 @@ class TestGenerate:
         response = SimpleNamespace(content=[SimpleNamespace(text="ok")])
 
         mock_messages = MagicMock()
-        mock_messages.create = AsyncMock(side_effect=[connection_error, response])
+        mock_messages.stream = MagicMock(
+            side_effect=[connection_error, _FakeStream(final=response)]
+        )
 
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
@@ -71,30 +103,30 @@ class TestGenerate:
             result = await client.generate("system", "user")
 
         assert result == "ok"
-        assert mock_messages.create.await_count == 2
+        assert mock_messages.stream.call_count == 2
         mock_sleep.assert_awaited_once()
 
     async def test_includes_temperature_for_sampling_models(self):
-        """The default model accepts sampling params, so temperature is forwarded."""
+        """A model that accepts sampling params gets temperature."""
         response = SimpleNamespace(content=[SimpleNamespace(text="ok")])
         mock_messages = MagicMock()
-        mock_messages.create = AsyncMock(return_value=response)
+        mock_messages.stream = _stream(final=response)
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
         with patch("mcpforge.api_client.anthropic.AsyncAnthropic", return_value=mock_anthropic):
-            client = AnthropicClient(api_key="test-key")  # default sonnet-4-6
+            client = AnthropicClient(api_key="test-key", model="claude-sonnet-4-6")
             result = await client.generate("system", "user", temperature=0.0)
 
         assert result == "ok"
-        _, kwargs = mock_messages.create.call_args
+        _, kwargs = mock_messages.stream.call_args
         assert kwargs["temperature"] == 0.0
 
     async def test_omits_temperature_for_sampling_rejecting_model(self):
         """Opus 4.8 rejects temperature with a 400, so the param must be omitted."""
         response = SimpleNamespace(content=[SimpleNamespace(text="ok")])
         mock_messages = MagicMock()
-        mock_messages.create = AsyncMock(return_value=response)
+        mock_messages.stream = _stream(final=response)
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
@@ -103,7 +135,7 @@ class TestGenerate:
             result = await client.generate("system", "user", temperature=0.0)
 
         assert result == "ok"
-        _, kwargs = mock_messages.create.call_args
+        _, kwargs = mock_messages.stream.call_args
         assert "temperature" not in kwargs
         assert kwargs["model"] == "claude-opus-4-8"
 
@@ -116,7 +148,7 @@ class TestGenerate:
             ]
         )
         mock_messages = MagicMock()
-        mock_messages.create = AsyncMock(return_value=response)
+        mock_messages.stream = _stream(final=response)
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
@@ -130,7 +162,7 @@ class TestGenerate:
         """A response with only non-text blocks surfaces the no-text error."""
         response = SimpleNamespace(content=[SimpleNamespace(thinking="still thinking")])
         mock_messages = MagicMock()
-        mock_messages.create = AsyncMock(return_value=response)
+        mock_messages.stream = _stream(final=response)
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
@@ -228,6 +260,22 @@ class TestModelRejectsSampling:
             ("claude-opus-4-6", False),
             ("claude-opus-4-6-20250101", False),
             ("claude-haiku-4-5", False),
+            # dates are not minor versions: these are 4.0, 4.1, 4.5 and 3.x
+            ("claude-opus-4-20250514", False),
+            ("claude-opus-4-1-20250805", False),
+            ("claude-sonnet-4-5-20250929", False),
+            ("claude-haiku-4-5-20251001", False),
+            ("claude-3-5-sonnet-20241022", False),
+            ("claude-3-7-sonnet-20250219", False),
+            ("claude-3-haiku-20240307", False),
+            # 4.7 and later, a major without a minor, and what is not known at all
+            ("claude-opus-5", True),
+            ("claude-sonnet-5", True),
+            ("claude-sonnet-5-6", True),
+            ("claude-haiku-5-5", True),
+            ("claude-fable-5-2", True),
+            ("claude-test-model", True),
+            ("anthropic.claude-opus-4-6-v1", False),
         ],
     )
     def test_predicate(self, model, expected):
@@ -237,9 +285,12 @@ class TestModelRejectsSampling:
 class TestGenerateJson:
     async def test_uses_structured_output_and_returns_parsed_model(self):
         """generate_json drives messages.parse and returns the parsed Pydantic model."""
-        parsed_response = SimpleNamespace(parsed_output=StructuredSmoke(name="tickets", count=2))
+        parsed_response = SimpleNamespace(
+            content=[SimpleNamespace(text='{"name": "tickets", "count": 2}')],
+            stop_reason="end_turn",
+        )
         mock_messages = MagicMock()
-        mock_messages.parse = AsyncMock(return_value=parsed_response)
+        mock_messages.create = AsyncMock(return_value=parsed_response)
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
@@ -248,21 +299,21 @@ class TestGenerateJson:
             result = await client.generate_json("system", "user", StructuredSmoke)
 
         assert result == StructuredSmoke(name="tickets", count=2)
-        mock_messages.parse.assert_awaited_once_with(
-            model="claude-sonnet-4-6",
-            max_tokens=8192,
-            system="system",
-            messages=[{"role": "user", "content": "user"}],
-            output_format=StructuredSmoke,
-        )
+        mock_messages.create.assert_awaited_once()
+        asked = mock_messages.create.call_args.kwargs
+        assert asked["model"] == "claude-sonnet-5-6"
+        assert asked["max_tokens"] == 8192 + 12000  # room for thinking, under the 21,333 limit
+        assert asked["output_config"]["format"]["type"] == "json_schema"
         # Structured output never carries a sampling param, even on the default model.
-        assert "temperature" not in mock_messages.parse.call_args.kwargs
+        assert "temperature" not in mock_messages.create.call_args.kwargs
 
     async def test_works_for_sampling_rejecting_model(self):
         """Structured output carries no temperature, so Opus 4.8 generates cleanly."""
-        parsed_response = SimpleNamespace(parsed_output=StructuredSmoke(name="ok", count=1))
+        parsed_response = SimpleNamespace(
+            content=[SimpleNamespace(text='{"name": "ok", "count": 1}')], stop_reason="end_turn"
+        )
         mock_messages = MagicMock()
-        mock_messages.parse = AsyncMock(return_value=parsed_response)
+        mock_messages.create = AsyncMock(return_value=parsed_response)
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
@@ -271,14 +322,16 @@ class TestGenerateJson:
             result = await client.generate_json("system", "user", StructuredSmoke)
 
         assert result == StructuredSmoke(name="ok", count=1)
-        _, kwargs = mock_messages.parse.call_args
+        _, kwargs = mock_messages.create.call_args
         assert "temperature" not in kwargs
 
     async def test_rejects_empty_structured_output(self):
         """A response that parses to nothing surfaces a clear error."""
-        parsed_response = SimpleNamespace(parsed_output=None)
+        parsed_response = SimpleNamespace(
+            content=[SimpleNamespace(text="")], stop_reason="end_turn"
+        )
         mock_messages = MagicMock()
-        mock_messages.parse = AsyncMock(return_value=parsed_response)
+        mock_messages.create = AsyncMock(return_value=parsed_response)
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
@@ -293,18 +346,8 @@ class TestGenerateStream:
         """generate_stream yields string chunks from the stream."""
         chunks = ["Hello", ", ", "world", "!"]
 
-        mock_stream = AsyncMock()
-        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
-        mock_stream.__aexit__ = AsyncMock(return_value=None)
-
-        async def _fake_text_stream():
-            for chunk in chunks:
-                yield chunk
-
-        mock_stream.text_stream = _fake_text_stream()
-
         mock_messages = MagicMock()
-        mock_messages.stream = MagicMock(return_value=mock_stream)
+        mock_messages.stream = _stream(texts=chunks)
 
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
@@ -322,18 +365,8 @@ class TestGenerateStream:
         chunks = ["The ", "answer ", "is ", "42"]
         expected = "The answer is 42"
 
-        mock_stream = AsyncMock()
-        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
-        mock_stream.__aexit__ = AsyncMock(return_value=None)
-
-        async def _fake_text_stream():
-            for chunk in chunks:
-                yield chunk
-
-        mock_stream.text_stream = _fake_text_stream()
-
         mock_messages = MagicMock()
-        mock_messages.stream = MagicMock(return_value=mock_stream)
+        mock_messages.stream = _stream(texts=chunks)
 
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
@@ -348,31 +381,22 @@ class TestGenerateStream:
 
     async def test_uses_correct_parameters(self):
         """generate_stream passes correct parameters to messages.stream."""
-        mock_stream = AsyncMock()
-        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
-        mock_stream.__aexit__ = AsyncMock(return_value=None)
-
-        async def _fake_text_stream():
-            yield "chunk"
-
-        mock_stream.text_stream = _fake_text_stream()
-
         mock_messages = MagicMock()
-        mock_messages.stream = MagicMock(return_value=mock_stream)
+        mock_messages.stream = _stream(texts=["chunk"])
 
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
 
         with patch("mcpforge.api_client.anthropic.AsyncAnthropic", return_value=mock_anthropic):
-            client = AnthropicClient(api_key="test-key", model="claude-test-model")
+            client = AnthropicClient(api_key="test-key", model="claude-sonnet-4-6")
             async for _ in client.generate_stream(
                 "sys prompt", "user msg", max_tokens=1024, temperature=0.5
             ):
                 pass
 
         mock_messages.stream.assert_called_once_with(
-            model="claude-test-model",
-            max_tokens=1024,
+            model="claude-sonnet-4-6",
+            max_tokens=1024 + 16000,  # room for thinking on top
             temperature=0.5,
             system="sys prompt",
             messages=[{"role": "user", "content": "user msg"}],
@@ -380,17 +404,8 @@ class TestGenerateStream:
 
     async def test_omits_temperature_for_sampling_rejecting_model(self):
         """A model that rejects sampling must not receive temperature on the stream call."""
-        mock_stream = AsyncMock()
-        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
-        mock_stream.__aexit__ = AsyncMock(return_value=None)
-
-        async def _fake_text_stream():
-            yield "chunk"
-
-        mock_stream.text_stream = _fake_text_stream()
-
         mock_messages = MagicMock()
-        mock_messages.stream = MagicMock(return_value=mock_stream)
+        mock_messages.stream = _stream(texts=["chunk"])
 
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
@@ -406,18 +421,8 @@ class TestGenerateStream:
 
     async def test_empty_stream_yields_nothing(self):
         """generate_stream with empty text_stream yields no chunks."""
-        mock_stream = AsyncMock()
-        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
-        mock_stream.__aexit__ = AsyncMock(return_value=None)
-
-        async def _empty_text_stream():
-            return
-            yield  # make it an async generator
-
-        mock_stream.text_stream = _empty_text_stream()
-
         mock_messages = MagicMock()
-        mock_messages.stream = MagicMock(return_value=mock_stream)
+        mock_messages.stream = _stream()
 
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
@@ -432,18 +437,8 @@ class TestGenerateStream:
 
     async def test_raises_timeout_when_chunk_stalls(self):
         """generate_stream raises TimeoutError when the next chunk exceeds chunk_timeout."""
-        mock_stream = AsyncMock()
-        mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
-        mock_stream.__aexit__ = AsyncMock(return_value=None)
-
-        async def _stalled_text_stream():
-            await asyncio.Event().wait()
-            yield "never"
-
-        mock_stream.text_stream = _stalled_text_stream()
-
         mock_messages = MagicMock()
-        mock_messages.stream = MagicMock(return_value=mock_stream)
+        mock_messages.stream = _stream(stalled=True)
 
         mock_anthropic = MagicMock()
         mock_anthropic.messages = mock_messages
