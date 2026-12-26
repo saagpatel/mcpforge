@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `generate` now adds `readOnlyHint` to Python tools that only read: those your plan marks so, and
+  those whose name and HTTP method say so (`get_item`, `list_files`) while their code shows no
+  write. The second is a guess, so check it. It sets only the label, not the retry permission. A
+  "Label mismatch" line names each labelled tool whose code (or a helper in the same file) shows a
+  write that is recognised; the check is partial. The `init` template is labelled, too.
+
 ## [0.5.0] - 2026-12-25
 
 New Python servers and every bundled Python example run on FastMCP 4 (MCP SDK 2).
