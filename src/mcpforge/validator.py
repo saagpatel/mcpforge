@@ -17,6 +17,7 @@ import tomllib
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from mcpforge.fastmcp4_names import check_project_files
 from mcpforge.models import (
     KNOWN_PACKAGES,
     NO_FAILED_TEST,
@@ -468,6 +469,20 @@ async def validate_server(
             import_ok=False,
             errors=errors,
             repair_errors=security_findings,
+        )
+
+    # Layer 1.6: names FastMCP 4 removed or changed (stale code would fail at run time). A project
+    # that runs on FastMCP 3 is not asked for them.
+    removed = [str(finding) for finding in check_project_files(output_dir, environment)]
+    if removed:
+        errors.extend(removed)
+        return ValidationResult(
+            syntax_ok=True,
+            lint_errors=[],
+            import_ok=False,
+            errors=errors,
+            repair_errors=removed,
+            environment=str(environment or ""),
         )
 
     # Layer 2: Lint (continue to import even with lint errors, unless strict)

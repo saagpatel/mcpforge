@@ -55,6 +55,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that has to finish into `with CancelScope(shield=True):`, with
   `from anyio import CancelScope`.
 
+### Added
+
+- Validation refuses a Python server that uses a name FastMCP 4 removed, changed or
+  deprecated, unless the project runs on FastMCP 3. Examples are `ctx.sample`, `import_server`,
+  `mount(prefix=)`, `as_proxy`, an `httpx` client passed to FastMCP, `.nextCursor`,
+  `Client("server.py")` with a string path, `ctx.elicit` without `response_type`, `McpError`
+  from `mcp`, `client.ping()` and `on_initialize`. Each finding gives the file, the line and the
+  replacement. Generation, updates and `--no-execute` make the same check.
+
 ### Fixed
 
 - Failure contracts: two tools with the same name, such as the OpenAPI operations
