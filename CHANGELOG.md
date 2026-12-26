@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The default model is now `claude-sonnet-5-6`, because `claude-sonnet-4-6` may be retired
+  from February 17, 2027. It costs $2 / $10 per million tokens instead of $3 / $15. It
+  thinks before it answers, which is billed as output and can make a run take longer: each
+  call now has room for the thinking on top of the answer, and a call that runs out of room,
+  or that the model declines, stops with a clear error instead of using half an answer. Stay
+  on the old model with `--model claude-sonnet-4-6` until it is retired.
+- `temperature` is sent only to models that are known to accept it (Claude 3.x, and Opus,
+  Sonnet and Haiku 4 up to 4.6). Newer or unknown models, such as `--model claude-sonnet-5-6`,
+  used to fail with a 400 and now work.
 - The generator, multi-file generator, test generator, updater and self-heal prompts, the
   README template and the command help now describe FastMCP 4. Each prompt lists the names
   FastMCP 4 removed or changed and what to use instead. Test generation tells rate-limited
