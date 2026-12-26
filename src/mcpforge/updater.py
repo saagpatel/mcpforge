@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from mcpforge.api_client import AnthropicClient
+from mcpforge.fastmcp4_names import refuse_fastmcp3
 from mcpforge.prompts import load_prompt
 from mcpforge.update_check import with_update_check_off
 from mcpforge.utils import strip_code_fences
@@ -20,6 +21,7 @@ async def update_server(
     if it exists, sends both to LLM with the modification request.
     Returns (updated_server_code, updated_test_code) — both with fences stripped.
     """
+    refuse_fastmcp3(output_dir)
     server_py = output_dir / "server.py"
     if not server_py.exists():
         raise FileNotFoundError(f"No server.py found in {output_dir}")

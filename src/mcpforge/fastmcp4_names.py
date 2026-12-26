@@ -394,6 +394,21 @@ def fastmcp_major(root: Path, environment: Path | None = None) -> int | None:
     return major if major is not None else declared_fastmcp_major(root)
 
 
+def refuse_fastmcp3(root: Path) -> None:
+    """Stop before a model is asked to change a project that runs on FastMCP 3.
+
+    mcpforge writes FastMCP 4 code now, and `update` does not change `pyproject.toml`."""
+    majors = (declared_fastmcp_major(root), installed_fastmcp_major(root))
+    older = [major for major in majors if major is not None and major < 4]
+    if older:
+        major = older[0]
+        raise ValueError(
+            f"{root} runs on FastMCP {major}, and mcpforge now writes FastMCP 4 code. Move it "
+            "first: ask for `fastmcp>=4.2.11,<5` and `mcp>=2.3.0,<3` in pyproject.toml and "
+            "fastmcp.json, run `uv sync`, then `mcpforge validate`."
+        )
+
+
 def check_project_files(root: Path, environment: Path | None = None) -> list[Finding]:
     """Scan the project's own Python files under root.
 

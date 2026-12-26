@@ -9,6 +9,7 @@ from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient
 from mcpforge.discovery import find_servers
 from mcpforge.doctor import run_doctor
 from mcpforge.failure import check_tool_names
+from mcpforge.fastmcp4_names import refuse_fastmcp3
 from mcpforge.generator import generate_server, generate_server_multi
 from mcpforge.generator_ts import generate_server_ts, generate_tests_ts
 from mcpforge.inspection import inspect_server
@@ -254,8 +255,9 @@ async def update(
 
     Returns a dict with keys: path, valid (bool), tests_run (int).
     """
-    client = _get_client(model, provider)
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
+    refuse_fastmcp3(out_dir)
+    client = _get_client(model, provider)
     refuse_links(out_dir)
     server_code, test_code = await update_server(out_dir, request, client)
     refuse_links(out_dir)
