@@ -15,11 +15,30 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
 
 import anthropic
+import httpx
 from pydantic import BaseModel, ValidationError
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
 
 _T = TypeVar("_T")
+
+
+class ModelError(ValueError):
+    """A problem with the model's answer or the connection, worded for the person who runs it.
+
+    A ValueError, so the command line shows its message instead of a traceback; the MCP tools
+    turn it into a ToolError."""
+
+
+# Error events that arrive inside a stream (HTTP 200) and are worth another try.
+_RETRY_TYPES = ("overloaded_error", "api_error", "rate_limit_error")
+
+
+def _error_type(exc: anthropic.APIStatusError) -> str:
+    body = exc.body if isinstance(exc.body, dict) else {}
+    inner = body.get("error")
+    return str((inner if isinstance(inner, dict) else body).get("type", ""))
+
 
 # Room for thinking, added to the caller's `max_tokens`. Thinking is billed as output and
 # counts toward the limit; the migration guide says about 16,000 more for code and about
@@ -44,6 +63,12 @@ def _model_rejects_sampling(model: str) -> bool:
     if match["old"]:
         return False
     return (int(match["major"]), int(match["minor"] or 0)) > _SAMPLING_CEILING
+
+
+_STREAM_FAILED = (
+    "The answer from Anthropic broke off three times in a row ({what}). Nothing was used. "
+    "Try again in a moment."
+)
 
 
 def _stop_problem(response: Any) -> str | None:
@@ -103,7 +128,11 @@ class AnthropicClient:
         return {"temperature": temperature}
 
     async def _with_retry(self, operation: Callable[[], Awaitable[_T]]) -> _T:
-        """Run an async provider call with exponential-backoff retry (3 attempts)."""
+        """Run an async provider call with exponential-backoff retry (3 attempts).
+
+        Also retried: a connection that breaks in the middle of a streamed answer, and an
+        overload or API error that arrives as an event inside the stream. Nothing of such an
+        answer has been used, so another try is safe. They end in a sentence, not a raw error."""
         last_exc: Exception | None = None
         for attempt in range(3):
             try:
@@ -115,10 +144,18 @@ class AnthropicClient:
                 await asyncio.sleep((2**attempt) + random.uniform(0.0, 1.0))
             except anthropic.APIStatusError as exc:
                 last_exc = exc
-                if exc.status_code >= 500 and attempt < 2:
+                inside_stream = exc.status_code < 400 and _error_type(exc) in _RETRY_TYPES
+                if (exc.status_code >= 500 or inside_stream) and attempt < 2:
                     await asyncio.sleep((2**attempt) + random.uniform(0.0, 1.0))
                     continue
+                if inside_stream:
+                    raise ModelError(_STREAM_FAILED.format(what=_error_type(exc))) from exc
                 raise
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt == 2:
+                    raise ModelError(_STREAM_FAILED.format(what=type(exc).__name__)) from exc
+                await asyncio.sleep((2**attempt) + random.uniform(0.0, 1.0))
         raise RuntimeError("retry loop exited unexpectedly") from last_exc
 
     def _note_usage(self, response: Any) -> None:
@@ -154,7 +191,7 @@ class AnthropicClient:
         response = await self._with_retry(ask)
         self._note_usage(response)
         if problem := _stop_problem(response):
-            raise RuntimeError(problem)
+            raise ModelError(problem)
         return _text(response)
 
     async def generate_json(
@@ -186,13 +223,14 @@ class AnthropicClient:
             )
             self._note_usage(response)
             if problem := _stop_problem(response):
-                raise RuntimeError(problem)
+                raise ModelError(problem)
             if response.stop_reason == "schema_enforcement_failed" and attempt == 0:
                 continue
             break
         if response.stop_reason == "schema_enforcement_failed":
-            raise ValueError(
-                f"Anthropic could not match the schema for {response_model.__name__} twice."
+            raise ModelError(
+                f"Anthropic could not match the schema for {response_model.__name__} twice. "
+                "Try again."
             )
         texts = [b.text for b in response.content if getattr(b, "text", None) is not None]
         try:
@@ -216,26 +254,38 @@ class AnthropicClient:
         model thinks no text arrives, so any event of the stream counts as a sign of life;
         TimeoutError if none comes within chunk_timeout seconds (the API can pause 30 s).
         """
-        async with self._client.messages.stream(
-            model=self._model,
-            max_tokens=max_tokens + THINKING_ROOM_TEXT,
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_message}],
-            **self._sampling_params(temperature),
-        ) as stream:
-            events = stream.__aiter__()
-            while True:
-                try:
-                    event = await asyncio.wait_for(events.__anext__(), timeout=chunk_timeout)
-                except StopAsyncIteration:
-                    break
-                except TimeoutError:
-                    raise TimeoutError(
-                        f"Streaming generation stalled — no data received for {chunk_timeout}s"
-                    ) from None
-                if event.type == "text":
-                    yield event.text
-            final = await stream.get_final_message()
+        try:
+            async with self._client.messages.stream(
+                model=self._model,
+                max_tokens=max_tokens + THINKING_ROOM_TEXT,
+                system=system_prompt,
+                messages=[{"role": "user", "content": user_message}],
+                **self._sampling_params(temperature),
+            ) as stream:
+                events = stream.__aiter__()
+                while True:
+                    try:
+                        event = await asyncio.wait_for(events.__anext__(), timeout=chunk_timeout)
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError:
+                        raise TimeoutError(
+                            f"Streaming generation stalled — no data received for {chunk_timeout}s"
+                        ) from None
+                    if event.type == "text":
+                        yield event.text
+                final = await stream.get_final_message()
+        except (httpx.TransportError, anthropic.APIError) as exc:
+            # Text is already out, so no retry here; but say it plainly.
+            what = (
+                _error_type(exc)
+                if isinstance(exc, anthropic.APIStatusError)
+                else type(exc).__name__
+            )
+            raise ModelError(
+                f"The answer from Anthropic stopped with an error ({what or 'error'}). "
+                "Try again in a moment."
+            ) from exc
         self._note_usage(final)
         if problem := _stop_problem(final):
-            raise RuntimeError(problem)
+            raise ModelError(problem)

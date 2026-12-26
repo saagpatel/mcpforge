@@ -8,14 +8,20 @@ import asyncio
 import json
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import AsyncMock
 
 import anthropic
 import httpx
 import openai
 import pytest
+from click.testing import CliRunner
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from pydantic import BaseModel
 
-from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient
+from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient, ModelError
+from mcpforge.cli import cli
+from mcpforge.mcp_server import mcp
 from mcpforge.openai_client import OpenAIClient
 
 
@@ -173,11 +179,11 @@ async def test_a_stop_before_the_end_is_an_error_and_no_half_answer(
         return httpx.Response(200, text=_lines(_events(reply)))
 
     client, _ = _client(answer)
-    with pytest.raises(RuntimeError, match=message):
+    with pytest.raises(ModelError, match=message):
         await client.generate("system", "user")
-    with pytest.raises(RuntimeError, match=message):
+    with pytest.raises(ModelError, match=message):
         await client.generate_json("system", "user", Answer)
-    with pytest.raises(RuntimeError, match=message):
+    with pytest.raises(ModelError, match=message):
         [text async for text in client.generate_stream("system", "user")]
 
 
@@ -222,3 +228,64 @@ async def test_a_long_thinking_pause_is_no_stall() -> None:
     assert "".join(chunks) == "done"
     with pytest.raises(TimeoutError):
         [t async for t in client.generate_stream("system", "user", chunk_timeout=0.05)]
+
+
+def _broken(kind: str) -> Callable[[httpx.Request], httpx.Response]:
+    """A streamed answer that fails after its first event: an error event, or a dropped line."""
+
+    class Drops(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield _lines(_events(_message({"model": "m"}, [], "end_turn"))[:1]).encode()
+            raise httpx.RemoteProtocolError("peer closed connection")
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        start = _events(_message(json.loads(request.content), [], "end_turn"))[:1]
+        error = {"type": "error", "error": {"type": kind, "message": "Overloaded"}}
+        if kind == "dropped":
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, stream=Drops()
+            )
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=_lines([*start, error])
+        )
+
+    return answer
+
+
+@pytest.mark.parametrize("kind", ["overloaded_error", "api_error", "dropped"])
+async def test_a_broken_stream_is_tried_again_and_then_said_plainly(kind, monkeypatch) -> None:
+    monkeypatch.setattr("mcpforge.api_client.asyncio.sleep", AsyncMock())
+    broken = _broken(kind)
+    replies = iter([broken, broken, _anthropic])
+    client, asked = _client(lambda request: next(replies)(request))
+    assert await client.generate("system", "user") == "ok"  # nothing was out yet: tried again
+    assert len(asked) == 3
+    client, asked = _client(broken)
+    with pytest.raises(ModelError, match="broke off three times"):
+        await client.generate("system", "user")
+    assert len(asked) == 3
+    with pytest.raises(ModelError, match="stopped with an error"):  # text may be out: no retry
+        [text async for text in client.generate_stream("system", "user")]
+    assert len(asked) == 4
+
+
+def test_the_command_line_and_the_mcp_tool_say_a_stop_in_a_sentence(tmp_path, monkeypatch) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        reply = _message(json.loads(request.content), [{"type": "text", "text": "{"}], "max_tokens")
+        return httpx.Response(200, json=reply)
+
+    client, _ = _client(answer)
+    monkeypatch.setattr("mcpforge.cli._create_cli_client", lambda provider, model: client)
+    run = CliRunner().invoke(cli, ["generate", "a todo server", "--dry-run", "--yes"])
+    assert run.exit_code == 1 and "ran out of output room" in run.output
+    assert "Traceback" not in run.output
+
+    monkeypatch.setattr("mcpforge.mcp_server._get_client", lambda model, provider: client)
+
+    async def ask() -> str:
+        async with Client(mcp) as tools:
+            with pytest.raises(ToolError) as caught:
+                await tools.call_tool("plan", {"description": "a todo server"})
+        return str(caught.value)
+
+    assert "ran out of output room" in asyncio.run(ask())

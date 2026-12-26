@@ -53,8 +53,10 @@ listed below:
   from February 17, 2027. It costs $2 / $10 per million tokens instead of $3 / $15. It
   thinks before it answers, which is billed as output and can make a run take longer: each
   call now has room for the thinking on top of the answer, and a call that runs out of room,
-  or that the model declines, stops with a clear error instead of using half an answer. Stay
-  on the old model with `--model claude-sonnet-4-6` until it is retired.
+  or that the model declines, stops with a clear error (no traceback) instead of using half
+  an answer. A connection that breaks, or an overload, in the middle of a streamed answer is
+  tried again, like other temporary errors. Stay on the old model with
+  `--model claude-sonnet-4-6` until it is retired.
 - `temperature` is sent only to models that are known to accept it (Claude 3.x, and Opus,
   Sonnet and Haiku 4 up to 4.6). Newer or unknown models, such as `--model claude-sonnet-5-6`,
   used to fail with a 400 and now work.
