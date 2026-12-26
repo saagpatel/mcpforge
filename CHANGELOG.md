@@ -35,14 +35,15 @@ listed below:
 
 - Servers that mcpforge 0.4.x wrote stay on FastMCP 3, because they ask for
   `fastmcp>=3.4.10,<4`. `mcpforge validate` and `mcpforge list` work on them as before:
-  validation uses the FastMCP that is installed in the project's own environment.
-  `update` (command line and MCP tool) refuses them until you move them, before a model is
-  asked, because it would write FastMCP 4 code and does not change `pyproject.toml`. Servers from 0.3.4 or earlier have no upper limit,
-  so a fresh install without their `uv.lock` can bring in FastMCP 4, and `validate` then
-  shows the errors of the server's own import or tests. To move a server, ask for
-  `fastmcp>=4.2.11,<5` and `mcp>=2.3.0,<3` in its `pyproject.toml` and `fastmcp.json`, run
-  `uv sync`, then `mcpforge validate`. The [upgrade guide](https://gofastmcp.com/getting-started/upgrading/from-fastmcp-3)
-  lists what FastMCP 4 changed.
+  validation uses the FastMCP that is installed in the project's own environment. `update`
+  (command line and MCP tool) refuses them until you move them, before a model is asked, because
+  it would write FastMCP 4 code and does not change `pyproject.toml`. Servers from 0.3.4 or
+  earlier have no upper limit, so a fresh install without their `uv.lock` can bring in FastMCP
+  4, and `validate` then shows the errors of the server's own import or tests. To move a server,
+  ask for `fastmcp>=4.2.11,<5` and `mcp>=2.3.0,<3` in its `pyproject.toml` and `fastmcp.json`,
+  run `uv sync`, then `mcpforge validate`. The [upgrade
+  guide](https://gofastmcp.com/getting-started/upgrading/from-fastmcp-3) lists what FastMCP 4
+  changed.
 - mcpforge itself needs FastMCP 4. Installed with `pip` next to code that needs FastMCP 3 it
   conflicts; `uv tool install fastmcp-builder` keeps it apart.
 
@@ -58,9 +59,10 @@ listed below:
   change `pyproject.toml`. The same applies to the MCP tool `update`.
 - Python servers that mcpforge writes (`generate`, `update`, self-heal, `init`, `demo`) start
   without FastMCP's banner: `mcp.run(...)` gets `show_banner=False`. FastMCP 4 otherwise asks
-  pypi.org for a newer version when it shows the banner, so a start could contact a server. `FASTMCP_CHECK_FOR_UPDATES=off` switches the check off from outside, for servers
-  that were written before and for `fastmcp run`, which shows the banner itself. This is
-  FastMCP's own check only; code that a model writes into a server can still contact anybody.
+  pypi.org for a newer version when it shows the banner, so a start could contact a server.
+  `FASTMCP_CHECK_FOR_UPDATES=off` switches the check off from outside, for servers that were
+  written before and for `fastmcp run`, which shows the banner itself. This is FastMCP's own
+  check only; code that a model writes into a server can still contact anybody.
 - FastMCP is now `>=4.2.11,<5` in the package, both generated-project templates, the
   pagination example generator and every Python example. Generated projects also ask for
   `mcp>=2.3.0,<3`, the SDK FastMCP 4 builds on, and the package asks for `pydantic>=2.12.0`,
