@@ -213,9 +213,10 @@ def _write_reason(call: ast.Call, aliases: dict[str, str]) -> str | None:
 
 
 def _functions(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
-    return {
-        n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
-    }
+    """By name. Of two with the same name the one that is a tool counts."""
+    funcs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
+    funcs.sort(key=lambda func: any(_tool_decorator(deco) for deco in func.decorator_list))
+    return {func.name: func for func in funcs}
 
 
 def _writes(tree: ast.Module) -> dict[str, str]:

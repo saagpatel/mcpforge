@@ -132,6 +132,12 @@ def test_clean_example_has_no_conflicts_and_planted_write_names_the_tool() -> No
     assert find_label_conflicts(PLANTED) == [("list_files", "calls .write_text()")]
 
 
+def test_a_method_with_the_name_of_a_tool_hides_no_write() -> None:
+    method = "class Client:\n    async def list_files(self):\n        return 1\n\n"
+    for source in (method + PLANTED, PLANTED + method):
+        assert find_label_conflicts(source) == [("list_files", "calls .write_text()")]
+
+
 def test_unlabelled_writer_is_not_a_conflict() -> None:
     source = '@mcp.tool\nasync def save(p: str) -> dict:\n    open(p, "w").write("x")\n'
     assert find_label_conflicts(source) == []
