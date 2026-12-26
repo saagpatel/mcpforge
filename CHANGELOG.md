@@ -7,7 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [0.5.0] - 2026-12-25
+
+New Python servers and every bundled Python example run on FastMCP 4 (MCP SDK 2).
+TypeScript servers are unchanged.
+
+### The contracts and the SafeForge receipt are back
+
+0.4.1 left out two parts of the unpublished 0.4.0 tag. 0.5.0 has both again, with the fixes
+listed below:
+
+- The failure and pagination contracts: `mcpforge contracts` with `pagination-example`,
+  `pagination-docs`, `failure-docs` and `fixtures`, the `failure_contract` and `pagination`
+  fields of a planned tool, and `failure_contracts.json` and `failure_runtime.py` in generated
+  servers. A server whose tool declares a contract or pagination, or that comes from an OpenAPI
+  operation with a cursor or page parameter, returns the `status`, `failure` and `items`
+  envelope instead of the plain upstream response, as in 0.4.0. Servers you generated with
+  0.4.1 are not changed.
+- The SafeForge receipt: `mcpforge.forge_receipt` and `mcpforge.safeforge_fixture`, with the
+  eight tool fields it reads (`permissions`, `auth_scopes`, `data_zones`,
+  `egress_destinations` and four `*_hint` fields). A saved plan that carries them loads and
+  keeps them. They are no longer part of the plan schema that a model provider is sent.
+  In the failure contracts, `read_only_hint` and `idempotent_hint` set the default retry
+  permission again, as in 0.4.0.
+
+### Upgrading from 0.4.x
+
+- Servers that mcpforge 0.4.x wrote stay on FastMCP 3, because they ask for
+  `fastmcp>=3.4.10,<4`. `mcpforge validate` and `mcpforge list` work on them as before:
+  validation uses the FastMCP that is installed in the project's own environment. `update`
+  (command line and MCP tool) refuses them until you move them, before a model is asked, because
+  it would write FastMCP 4 code and does not change `pyproject.toml`. Servers from 0.3.4 or
+  earlier have no upper limit, so a fresh install without their `uv.lock` can bring in FastMCP
+  4, and `validate` then shows the errors of the server's own import or tests. To move a server,
+  ask for `fastmcp>=4.2.11,<5` and `mcp>=2.3.0,<3` in its `pyproject.toml` and `fastmcp.json`,
+  run `uv sync`, then `mcpforge validate`. The [upgrade
+  guide](https://gofastmcp.com/getting-started/upgrading/from-fastmcp-3) lists what FastMCP 4
+  changed.
+- mcpforge itself needs FastMCP 4. Installed with `pip` next to code that needs FastMCP 3 it
+  conflicts; `uv tool install fastmcp-builder` keeps it apart.
+
+### New default model
+
+**Not yet tried with a real model:** Claude Sonnet 5.6 as the default and the new FastMCP 4
+prompts were checked with recorded answers and against Anthropic's documentation, but no real
+model has written a server with them yet. To stay on the old model, pass
+`--model claude-sonnet-4-6`; to stay on the old version, install `fastmcp-builder==0.4.1`.
 
 - The default model is now `claude-sonnet-5-6`, because `claude-sonnet-4-6` may be retired
   from February 17, 2027. It costs $2 / $10 per million tokens instead of $3 / $15. It
@@ -20,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `temperature` is sent only to models that are known to accept it (Claude 3.x, and Opus,
   Sonnet and Haiku 4 up to 4.6). Newer or unknown models, such as `--model claude-sonnet-5-6`,
   used to fail with a 400 and now work.
+
+### Changed
+
 - The generator, multi-file generator, test generator, updater and self-heal prompts, the
   README template and the command help now describe FastMCP 4. Each prompt lists the names
   FastMCP 4 removed or changed and what to use instead. Test generation tells rate-limited
@@ -30,9 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change `pyproject.toml`. The same applies to the MCP tool `update`.
 - Python servers that mcpforge writes (`generate`, `update`, self-heal, `init`, `demo`) start
   without FastMCP's banner: `mcp.run(...)` gets `show_banner=False`. FastMCP 4 otherwise asks
-  pypi.org for a newer version when it shows the banner, so a start could contact a server. `FASTMCP_CHECK_FOR_UPDATES=off` switches the check off from outside, for servers
-  that were written before and for `fastmcp run`, which shows the banner itself. This is
-  FastMCP's own check only; code that a model writes into a server can still contact anybody.
+  pypi.org for a newer version when it shows the banner, so a start could contact a server.
+  `FASTMCP_CHECK_FOR_UPDATES=off` switches the check off from outside, for servers that were
+  written before and for `fastmcp run`, which shows the banner itself. This is FastMCP's own
+  check only; code that a model writes into a server can still contact anybody.
 - FastMCP is now `>=4.2.11,<5` in the package, both generated-project templates, the
   pagination example generator and every Python example. Generated projects also ask for
   `mcp>=2.3.0,<3`, the SDK FastMCP 4 builds on, and the package asks for `pydantic>=2.12.0`,
@@ -40,18 +89,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The three pagination example servers use the SDK 2 request handlers and `MCPError`, and
   read `next_cursor`. The failure-semantics document shows the `resultType` field that
   FastMCP 4 adds to tool results.
-- Servers that mcpforge 0.4.x wrote stay on FastMCP 3, because they ask for
-  `fastmcp>=3.4.10,<4`. `mcpforge validate` and `mcpforge list` work on them as before:
-  validation uses the FastMCP that is installed in the project's own environment. `update`
-  does not change their `pyproject.toml`. Servers from 0.3.4 or earlier have no upper limit,
-  so a fresh install without their `uv.lock` can bring in FastMCP 4, and `validate` then
-  shows the errors of the server's own import or tests. To move a server, ask for
-  `fastmcp>=4.2.11,<5` and `mcp>=2.3.0,<3` in its `pyproject.toml` and `fastmcp.json`, run
-  `uv sync`, then `mcpforge validate`. The [upgrade guide](https://gofastmcp.com/getting-started/upgrading/from-fastmcp-3)
-  lists what FastMCP 4 changed.
-- mcpforge itself needs FastMCP 4. Installed with `pip` next to code that needs FastMCP 3 it
-  conflicts; `uv tool install fastmcp-builder` keeps it apart.
-
 - Python validation chooses one environment and runs the import check and the tests with
   its Python, instead of `uv run`. The README has the rule. A project without `pytest` is
   reported; a `pytest` from elsewhere could run before. The result names the
@@ -448,7 +485,8 @@ change is that new Python servers and every bundled Python example now ask for
 - Initial project scaffold
 - Basic FastMCP server generation prototype
 
-[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.5.0
 [0.4.1]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.1
 [0.4.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.0
 [0.3.4]: https://github.com/saagpatel/mcpforge/releases/tag/v0.3.4
