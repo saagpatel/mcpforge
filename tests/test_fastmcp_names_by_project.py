@@ -51,3 +51,16 @@ async def test_the_names_are_checked_only_on_fastmcp_4(
     assert bool(check_project_files(project)) is checked
     result = await validate_server(project, skip_execution=True)
     assert any("ctx.sample" in error for error in result.errors) is checked
+
+
+def test_a_virtual_environment_of_any_name_is_not_scanned(tmp_path: Path) -> None:
+    project = _project(tmp_path / "p", ["fastmcp>=4.2.11,<5"])
+    (project / "server.py").write_text("from fastmcp import FastMCP\n\nmcp = FastMCP('x')\n")
+    code = project / "venv" / "lib" / "python3.12" / "site-packages" / "fastmcp"
+    code.mkdir(parents=True)
+    (code / "inside.py").write_text(OLD_CODE)
+    (project / "venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    assert check_project_files(project) == []
+    (project / "tools").mkdir()  # the same file outside an environment is reported
+    (project / "tools" / "inside.py").write_text(OLD_CODE)
+    assert [finding.path for finding in check_project_files(project)] == ["tools/inside.py"]
