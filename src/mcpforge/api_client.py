@@ -71,6 +71,10 @@ _STREAM_FAILED = (
 )
 
 
+# Text is already out when a stream breaks, so there is no retry; but it is said plainly.
+_STREAM_STOPPED = "The answer from Anthropic stopped with an error ({what}). Try again in a moment."
+
+
 def _stop_problem(response: Any) -> str | None:
     """Say what is wrong if the model did not simply finish. Read before the content."""
     reason = getattr(response, "stop_reason", None)
@@ -127,6 +131,16 @@ class AnthropicClient:
             return {}
         return {"temperature": temperature}
 
+    def _status_sentence(self, exc: anthropic.APIStatusError) -> ModelError | None:
+        """A sentence for the two answers a person can fix; other statuses stay as they are."""
+        if isinstance(exc, anthropic.AuthenticationError):
+            return ModelError("Anthropic did not accept the API key. Check ANTHROPIC_API_KEY.")
+        if isinstance(exc, anthropic.NotFoundError):
+            return ModelError(
+                f"This model isn't available: {self._model}. Choose another with --model."
+            )
+        return None
+
     async def _with_retry(self, operation: Callable[[], Awaitable[_T]]) -> _T:
         """Run an async provider call with exponential-backoff retry (3 attempts).
 
@@ -150,6 +164,8 @@ class AnthropicClient:
                     continue
                 if inside_stream:
                     raise ModelError(_STREAM_FAILED.format(what=_error_type(exc))) from exc
+                if sentence := self._status_sentence(exc):
+                    raise sentence from exc
                 raise
             except httpx.TransportError as exc:
                 last_exc = exc
@@ -275,17 +291,14 @@ class AnthropicClient:
                     if event.type == "text":
                         yield event.text
                 final = await stream.get_final_message()
+        except anthropic.APIStatusError as exc:
+            if exc.status_code >= 400:  # a real status, as in generate
+                if sentence := self._status_sentence(exc):
+                    raise sentence from exc
+                raise
+            raise ModelError(_STREAM_STOPPED.format(what=_error_type(exc) or "error")) from exc
         except (httpx.TransportError, anthropic.APIError) as exc:
-            # Text is already out, so no retry here; but say it plainly.
-            what = (
-                _error_type(exc)
-                if isinstance(exc, anthropic.APIStatusError)
-                else type(exc).__name__
-            )
-            raise ModelError(
-                f"The answer from Anthropic stopped with an error ({what or 'error'}). "
-                "Try again in a moment."
-            ) from exc
+            raise ModelError(_STREAM_STOPPED.format(what=type(exc).__name__)) from exc
         self._note_usage(final)
         if problem := _stop_problem(final):
             raise ModelError(problem)

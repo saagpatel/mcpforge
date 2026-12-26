@@ -289,3 +289,41 @@ def test_the_command_line_and_the_mcp_tool_say_a_stop_in_a_sentence(tmp_path, mo
         return str(caught.value)
 
     assert "ran out of output room" in asyncio.run(ask())
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (401, "API key"),
+        (404, "model isn't available: claude-sonnet-5-6"),
+        (400, None),  # not a sentence of ours: raised as the SDK raises it, in both calls
+    ],
+)
+async def test_a_real_http_status_is_no_try_again(status: int, expected: str | None) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        error = {"type": "error", "error": {"type": "error", "message": "no"}}
+        return httpx.Response(status, json=error)
+
+    client, _ = _client(answer)
+    for call in (
+        client.generate("system", "user"),
+        anext(client.generate_stream("system", "user")),
+    ):
+        if expected:
+            with pytest.raises(ModelError, match=expected) as caught:
+                await call
+            assert "Try again" not in str(caught.value)
+        else:
+            with pytest.raises(anthropic.BadRequestError):
+                await call
+
+
+def test_a_wrong_key_shows_a_sentence_on_the_command_line(monkeypatch) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"type": "error", "error": {"type": "e", "message": "x"}})
+
+    client, _ = _client(answer)
+    monkeypatch.setattr("mcpforge.cli._create_cli_client", lambda provider, model: client)
+    run = CliRunner().invoke(cli, ["generate", "a todo server", "--dry-run", "--yes"])
+    assert run.exit_code == 1 and "did not accept the API key" in run.output
+    assert "Traceback" not in run.output
