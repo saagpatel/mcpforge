@@ -36,6 +36,7 @@ async def test_generate_json_uses_responses_parse_and_returns_pydantic_model() -
         ],
         max_output_tokens=8192,
         text_format=StructuredSmoke,
+        reasoning={"effort": "none"},
     )
 
 
@@ -68,4 +69,24 @@ async def test_generate_uses_responses_create_for_plain_text() -> None:
         input="user",
         max_output_tokens=64,
         temperature=0.1,
+    )
+
+
+async def test_generate_turns_reasoning_off_for_the_default_model() -> None:
+    responses = MagicMock()
+    responses.create = AsyncMock(return_value=SimpleNamespace(output_text="hello"))
+    openai_client = MagicMock()
+    openai_client.responses = responses
+
+    with patch("mcpforge.openai_client.AsyncOpenAI", return_value=openai_client):
+        client = OpenAIClient(api_key="test-key")
+        await client.generate("system", "user")
+
+    responses.create.assert_awaited_once_with(
+        model=DEFAULT_OPENAI_MODEL,
+        instructions="system",
+        input="user",
+        max_output_tokens=8192,
+        temperature=0.0,
+        reasoning={"effort": "none"},
     )

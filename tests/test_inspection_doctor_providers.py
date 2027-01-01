@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
+from mcpforge.api_client import DEFAULT_MODEL
 from mcpforge.cli import cli
 from mcpforge.doctor import (
     _bundled_ruff,
@@ -20,6 +21,7 @@ from mcpforge.doctor import (
 )
 from mcpforge.inspection import inspect_server
 from mcpforge.models import ServerPlan
+from mcpforge.openai_client import DEFAULT_OPENAI_MODEL
 from mcpforge.profiles import apply_generation_profiles
 from mcpforge.providers import create_provider_client, provider_capabilities
 from mcpforge.sandbox import ruff_command
@@ -276,6 +278,21 @@ def test_openrouter_passes_explicit_model_through() -> None:
         create_provider_client("openrouter", model="meta-llama/llama-3.3-70b-instruct:free")
 
     ctor.assert_called_once_with(model="meta-llama/llama-3.3-70b-instruct:free")
+
+
+@pytest.mark.parametrize(
+    ("asked", "used"),
+    [(DEFAULT_MODEL, DEFAULT_OPENAI_MODEL), ("another-model", "another-model")],
+)
+def test_openai_uses_its_own_default_unless_the_caller_chose(
+    monkeypatch: pytest.MonkeyPatch, asked: str, used: str
+) -> None:
+    monkeypatch.setenv("MCPFORGE_ENABLE_OPENAI_PROVIDER", "1")
+
+    with patch("mcpforge.providers.OpenAIClient", return_value=MagicMock()) as ctor:
+        create_provider_client("openai", model=asked)
+
+    ctor.assert_called_once_with(model=used)
 
 
 def test_apply_generation_profiles_adds_env_and_metadata() -> None:

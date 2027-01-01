@@ -124,7 +124,10 @@ def create_provider_client(
         import os
 
         if os.environ.get("MCPFORGE_ENABLE_OPENAI_PROVIDER") == "1":
-            return OpenAIClient(model=model or DEFAULT_OPENAI_MODEL)
+            # As for OpenRouter: when the caller didn't override the model, the anthropic
+            # default leaks through.
+            selected = DEFAULT_OPENAI_MODEL if model == DEFAULT_MODEL else model
+            return OpenAIClient(model=selected or DEFAULT_OPENAI_MODEL)
         raise ValueError(
             "OpenAI provider support is gated until hosted planning and generation "
             "smokes prove the full mcpforge path. Set MCPFORGE_ENABLE_OPENAI_PROVIDER=1 "
