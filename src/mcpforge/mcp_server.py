@@ -273,6 +273,7 @@ async def update(
     Returns a dict with keys: path, valid (bool), tests_run (int).
     """
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
+    refuse_links(out_dir)  # before anything of the project is read
     refuse_fastmcp3(out_dir)
     client = _get_client(model, provider)
     refuse_links(out_dir)

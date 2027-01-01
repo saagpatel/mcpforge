@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `update` and `generate --force` also stop at a link in place of `pyproject.toml`, `uv.lock` or `uv.toml`,
+  there and in a project above. `uv sync` quoted what such a link led to in its error, which an MCP
+  client then received. `update` now checks before it reads anything of the project.
+- They also stop at a `.venv` that is a link or a file naming another folder: `uv sync` changed
+  that environment, and could delete packages there. To use a shared environment, name it with an
+  absolute `UV_PROJECT_ENVIRONMENT`.
+
 ### Changed
 
 - The default model for `--provider openai` is `gpt-6-luna` instead of `gpt-4o-mini`, which OpenAI

@@ -513,6 +513,7 @@ async def _run_update(
 ) -> None:
     """Async orchestration for the update command."""
     output_dir = Path(path)
+    refuse_links(output_dir)  # before anything of the project is read
     refuse_fastmcp3(output_dir)
     client = _create_cli_client(provider, model)
 
