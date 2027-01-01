@@ -2,11 +2,12 @@
 
 import os
 from collections.abc import AsyncIterator
+from typing import Any
 
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 
-DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 
 
 class OpenAIClient:
@@ -29,6 +30,16 @@ class OpenAIClient:
     def __repr__(self) -> str:
         return f"OpenAIClient(model={self._model!r})"
 
+    def _reasoning_params(self) -> dict[str, Any]:
+        """Turn reasoning off for the default model, which reasons unless told not to.
+
+        It refuses ``temperature`` while it reasons, and reasoning tokens count against
+        ``max_output_tokens``. Another model keeps its own default.
+        """
+        if self._model != DEFAULT_OPENAI_MODEL:
+            return {}
+        return {"reasoning": {"effort": "none"}}
+
     async def generate(
         self,
         system_prompt: str,
@@ -43,6 +54,7 @@ class OpenAIClient:
             input=user_message,
             max_output_tokens=max_tokens,
             temperature=temperature,
+            **self._reasoning_params(),
         )
         return str(response.output_text)
 
@@ -62,6 +74,7 @@ class OpenAIClient:
             ],
             max_output_tokens=max_tokens,
             text_format=response_model,
+            **self._reasoning_params(),
         )
         parsed = response.output_parsed
         if not isinstance(parsed, response_model):

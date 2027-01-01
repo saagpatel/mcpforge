@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The default model for `--provider openai` is `gpt-6-luna` instead of `gpt-4o-mini`, which OpenAI
+  shuts down on January 14, 2027. Reasoning is turned off for it. No call to the real model has
+  been made yet.
+
 ### Added
 
 - `generate` now adds `readOnlyHint` to Python tools that only read: those your plan marks so, and
