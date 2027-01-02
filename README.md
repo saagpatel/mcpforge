@@ -9,6 +9,9 @@
 
 > ### One English sentence in. A tested, spec-free FastMCP 4 server out.
 
+Apart from security reports, which [SECURITY.md](https://github.com/saagpatel/mcpforge/blob/main/SECURITY.md) covers,
+I fix things here when I feel like it.
+
 **mcpforge** turns a plain-English description into a complete FastMCP 4 MCP server — tools, Pydantic input validation, error handling, a pytest suite, run config, and client setup docs — all wired together and ready to inspect, validate, and install. There's no MCP schema or protocol boilerplate to hand-write: the sentence is the spec. You write it; Claude writes the implementation; mcpforge runs the generated test suite and validators before you ever run it.
 
 ## ⚡ 60-second start
