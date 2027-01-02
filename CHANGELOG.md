@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
+`update` and `generate --force` can now stop where 0.5.0 went on: at links to files of uv and at a
+`.venv` that belongs to another folder.
+
 ### Security
 
 - `update` and `generate --force` also stop at a link in place of `pyproject.toml`, `uv.lock` or `uv.toml`,
@@ -510,7 +515,8 @@ change is that new Python servers and every bundled Python example now ask for
 - Initial project scaffold
 - Basic FastMCP server generation prototype
 
-[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/saagpatel/mcpforge/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.6.0
 [0.5.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.5.0
 [0.4.1]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.1
 [0.4.0]: https://github.com/saagpatel/mcpforge/releases/tag/v0.4.0
