@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -113,41 +114,78 @@ async def test_validate_over_mcp_stops_at_a_link(project: Path, name: str) -> No
     assert f"{project / name} is a link" in data["errors"][0]
 
 
+TRICK = "server.ts(1,1): error TS1: x.ts"  # a file name that reads like an error
 TSC = f"""\
-src/server.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.
-  The expected type comes from here.
+src/server.ts(3,5): error TS2322: Type '"{MARK}"' is not assignable to type '1'.
+  {MARK} explains it.
 src/linked.ts(1,9): error TS2304: Cannot find name '{MARK}'.
-  '{MARK}' again.
-../private.ts(1,9): error TS2304: Cannot find name '{MARK}'.
+src/{TRICK}(1,9): error TS2304: Cannot find name '{MARK}'.
+\tz.ts(1,9): error TS2304: Cannot find name '{MARK}'.
+../outside.ts(1,9): error TS2304: Cannot find name '{MARK}'.
+{MARK}.ts(1,9): error TS2304: Cannot find name 'x'.
+{MARK * 200}(1,9): error TS2304: Cannot find name 'x'.
 error TS18003: No inputs were found. Specified 'include' paths were '["{MARK}"]'.
 npm warn {MARK}
 """
+PLACES = [
+    "src/server.ts(3,5): error TS2322",
+    "error TS2304",
+    "src/server.ts(1,1): error TS1",
+    *["error TS2304"] * 3,
+    "error TS18003",
+]
 
 
-@pytest.mark.parametrize("output", [TSC, f"npm error {MARK}\n"], ids=["types", "npm"])
-async def test_validate_repeats_type_errors_of_the_projects_own_files_only(
-    project: Path, output: str
-) -> None:
+async def _type_errors(project: Path, output: str) -> list[str]:
     (project / "server.py").unlink()
     (project / "src").mkdir()
     (project / "src" / "server.ts").write_text("x")
-    (project / "src" / "linked.ts").symlink_to(project.parent / "private")
+    (project.parent / "outside.ts").write_text("x")
+    for name in ("src/linked.ts", f"src/{TRICK}", "\tz.ts"):
+        (project / name).symlink_to(project.parent / "private")
     answers = AsyncMock(side_effect=[(0, "", ""), (2, output, "")])
     with patch("mcpforge.validator_ts.run_command", new=answers):
         answer = await _ask("validate", server_path=str(project))
     assert MARK not in answer
-    lines = json.loads(answer)["lint_errors"]
-    assert "`npx tsc --noEmit` failed with exit code 2" in lines[-1]
-    assert lines[:-1] == (
-        []
-        if output != TSC
-        else [
-            *TSC.splitlines()[:2],
-            "src/linked.ts(1,9): error TS2304",
-            "../private.ts(1,9): error TS2304",
-            "error TS18003",
-        ]
+    *places, sentence = json.loads(answer)["lint_errors"]
+    assert "`npx tsc --noEmit` failed with exit code 2" in sentence
+    return places
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows allows no such file names")
+@pytest.mark.parametrize(
+    "output,places", [(TSC, PLACES), (f"npm error {MARK}\n", [])], ids=["types", "npm"]
+)
+async def test_validate_returns_only_place_and_number_of_type_errors(
+    project: Path, output: str, places: list[str]
+) -> None:
+    assert await _type_errors(project, output) == places
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows allows no such file names")
+async def test_validate_returns_a_limited_number_of_type_errors(project: Path) -> None:
+    found = await _type_errors(project, f"src/server.ts(3,5): error TS2322: {MARK}\n" * 60)
+    assert found == ["src/server.ts(3,5): error TS2322"] * 50 + ["10 more type errors"]
+
+
+async def test_validate_does_not_repeat_text_of_ruffs_settings(project: Path) -> None:
+    _environment(project / ".venv")
+    (project / "server.py").write_text("import os\nimport json\nprint(os, json, missing)\n")
+    (project.parent / "private").write_text(
+        f"""[lint]
+select = ["F", "TID", "ICN", "I002"]
+isort.required-imports = ["import {MARK}"]
+flake8-import-conventions.aliases.json = "{MARK}"
+flake8-tidy-imports.banned-api.os.msg = "{MARK}"
+"""
     )
+    (project / "ruff.toml").symlink_to(project.parent / "private")
+    answer = await _ask("validate", server_path=str(project))
+    found = json.loads(answer)["lint_errors"]
+    assert MARK not in answer
+    assert {line.split(":")[0] for line in found} == {"F821", "TID251", "ICN001", "I002"}
+    assert any(line.startswith("TID251: ") and line.endswith("(line 1)") for line in found)
+    assert "F821: Undefined name `missing` (line 3)" in found
 
 
 @pytest.mark.parametrize("status", [0, 1])
@@ -158,7 +196,7 @@ async def test_doctor_does_not_repeat_what_a_program_prints(project: Path, statu
     assert MARK not in answer
     commands = [c for c in json.loads(answer)["commands"] if c["path"]]
     assert commands and {c["version"] for c in commands} == {""}
-    assert all("mcpforge doctor" in c["detail"] for c in commands) is (status == 1)
+    assert all("`mcpforge doctor --json`" in c["detail"] for c in commands) is (status == 1)
 
 
 async def test_doctor_still_names_the_versions(project: Path) -> None:

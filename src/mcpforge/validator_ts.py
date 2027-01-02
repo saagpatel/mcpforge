@@ -70,38 +70,40 @@ async def npm_install(output_dir: Path, *, show_output: bool = False) -> str | N
     return None
 
 
-_TYPE_ERROR = re.compile(r"(?:(?P<file>\S.*?)\(\d+,\d+\): )?error TS\d+(?=: )")
+_TYPE_ERROR = re.compile(r"(?:(\S.*?)\((\d{1,7}),(\d{1,7})\): )?error TS(\d{1,5}): ")
+_MOST_TYPE_ERRORS = 50
 
 
-def _own_type_errors(output_dir: Path, lines: list[str]) -> list[str]:
-    """Of tsc's output the type errors, and their text if it is about a file of the project.
+def _is_own_file(output_dir: Path, name: str) -> bool:
+    if Path(name).is_absolute() or ".." in Path(name).parts:
+        return False
+    try:
+        refuse_links(output_dir, [name])
+        return (output_dir / name).is_file()
+    except (OSError, ValueError):
+        return False
 
-    Of a linked file, one outside, or none at all only the place and the number stay."""
-    kept: list[str] = []
-    own = False
-    for line in lines:
-        if line[0].isspace():  # more about the error above
-            if own:
-                kept.append(line)
-            continue
-        own = False
-        if not (found := _TYPE_ERROR.match(line)):
-            continue
-        if file := found["file"]:
-            inside = not Path(file).is_absolute() and ".." not in Path(file).parts
-            own = inside and (output_dir / file).is_file()
-            try:
-                refuse_links(output_dir, [file])
-            except ValueError:
-                own = False
-        kept.append(line if own else found[0])
-    return kept
+
+def _type_errors(output_dir: Path, lines: list[str]) -> list[str]:
+    """Place and number of each type error, put together anew.
+
+    tsc's text can quote any file that it read, and a file name can look like an error. So no
+    line is passed on, and a name only if the project has a file of that name that is no link."""
+    found = []
+    for match in filter(None, map(_TYPE_ERROR.match, lines)):
+        name, line, column, number = match.groups()
+        place = f"{name}({line},{column}): " if name and _is_own_file(output_dir, name) else ""
+        found.append(f"{place}error TS{number}")
+    if (more := len(found) - _MOST_TYPE_ERRORS) > 0:
+        found[_MOST_TYPE_ERRORS:] = [f"{more} more type errors"]
+    return found
 
 
 async def check_types(output_dir: Path, *, show_output: bool = False) -> tuple[bool, list[str]]:
     """Run tsc --noEmit to type-check the TypeScript source.
 
-    Returns (ok, error_lines): all that tsc printed with `show_output`, else its type errors.
+    Returns (ok, error_lines): all that tsc printed with `show_output`, else the place and number
+    of its type errors, and where to see the rest.
     """
     try:
         status, output, _ = await run_command(
@@ -116,10 +118,8 @@ async def check_types(output_dir: Path, *, show_output: bool = False) -> tuple[b
     lines = [line for line in output.splitlines() if line.strip()]
     if show_output:
         return False, lines
-    kept = _own_type_errors(output_dir, lines)
-    if kept != lines:
-        kept.append(without_output("npx tsc --noEmit", status, "mcpforge validate", output_dir))
-    return False, kept
+    rest = without_output("npx tsc --noEmit", status, "mcpforge validate", output_dir)
+    return False, [*_type_errors(output_dir, lines), rest]
 
 
 async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:

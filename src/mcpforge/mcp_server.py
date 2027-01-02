@@ -382,7 +382,7 @@ async def doctor(workspace_path: str = "") -> dict:
         if not _VERSION.fullmatch(command["version"]):
             command["version"] = ""
         if command["detail"] not in ("", NOT_FOUND, RUFF_MISSING):
-            command["detail"] = "It could not be started, or failed. See `mcpforge doctor`."
+            command["detail"] = "It could not be started, or failed. See `mcpforge doctor --json`."
     return checks
 
 

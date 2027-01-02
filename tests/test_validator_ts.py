@@ -209,8 +209,8 @@ class TestValidateServerTs:
 
         assert result.syntax_ok is False
         assert result.import_ok is False
-        assert result.lint_errors == ["server.ts(1,1): error TS1005: ';' expected"]
-        assert result.errors == ["server.ts(1,1): error TS1005: ';' expected"]
+        assert result.lint_errors[0] == "server.ts(1,1): error TS1005"
+        assert result.errors == result.lint_errors and len(result.errors) == 2
         assert result.tests_passed is False
         assert result.tests_ok is True
         assert mock_exec.call_count == 2

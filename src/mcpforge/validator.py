@@ -60,11 +60,15 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
         return False, [f"Python cannot parse the code: {type(e).__name__} {e}".rstrip()]
 
 
+# ruff's rules on banned or required imports, whose message repeats text of its settings.
+_TEXT_FROM_SETTINGS = ("TID", "ICN", "I002")
+
+
 def check_lint(file_path: Path, *, show_output: bool = False) -> list[str]:
     """Run ruff on a file and return lint error messages.
 
-    Findings are always returned. Anything else that ruff prints, such as a settings file it
-    cannot read, only with `show_output`."""
+    Findings are always returned. The text of a few, and anything else that ruff prints, such as
+    a settings file it cannot read, only with `show_output`."""
     # The project's settings choose the rules, but must not make ruff write anything.
     options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
@@ -89,6 +93,9 @@ def check_lint(file_path: Path, *, show_output: bool = False) -> list[str]:
     raw = result.stdout
     try:
         violations = json.loads(result.stdout)
+        for v in violations:
+            if not show_output and str(v["code"]).startswith(_TEXT_FROM_SETTINGS):
+                v["message"] = "text left out, because it can come from ruff's settings"
         found = [f"{v['code']}: {v['message']} (line {v['location']['row']})" for v in violations]
         if found:
             return found
