@@ -227,7 +227,7 @@ class TestLanguageFlag:
         assert result.exit_code == 1, result.output
         assert "Status: INVALID" in result.output
         assert "validation not run" not in result.output
-        validator.assert_awaited_once_with(output)
+        validator.assert_awaited_once_with(output, show_output=True)
         assert (output / "src" / "server.ts").read_text() == "server code"
 
     def test_typescript_no_execute_writes_and_reports_skipped_validation(

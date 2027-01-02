@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Literal
 
 from mcpforge.models import NO_FAILED_TEST, ValidationNotRunResult, ValidationResult
-from mcpforge.sandbox import run_command
+from mcpforge.sandbox import run_command, without_output
+from mcpforge.utils import refuse_links
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +47,10 @@ def _parse_vitest_counts(output: str) -> tuple[int, int]:
     return tests_passed_count + tests_failed_count, tests_failed_count
 
 
-async def npm_install(output_dir: Path) -> str | None:
+async def npm_install(output_dir: Path, *, show_output: bool = False) -> str | None:
     """Run npm install in output_dir.
 
-    Returns an error message when installation fails.
+    Returns an error message when installation fails, with npm's own text only if `show_output`.
     """
     try:
         status, _, stderr = await run_command(
@@ -61,19 +62,52 @@ async def npm_install(output_dir: Path) -> str | None:
     except OSError as exc:
         return f"Dependency installation failed: {exc}"
     if status != 0:
-        message = stderr.strip() or f"npm install exited with status {status}"
+        if show_output:
+            message = stderr.strip() or f"npm install exited with status {status}"
+        else:
+            message = without_output("npm install", status, "npm install --prefix", output_dir)
         return f"Dependency installation failed: {message}"
     return None
 
 
-async def check_types(output_dir: Path) -> tuple[bool, list[str]]:
+_TYPE_ERROR = re.compile(r"(?:(\S.*?)\((\d{1,7}),(\d{1,7})\): )?error TS(\d{1,5}): ")
+_MOST_TYPE_ERRORS = 50
+
+
+def _is_own_file(output_dir: Path, name: str) -> bool:
+    if Path(name).is_absolute() or ".." in Path(name).parts:
+        return False
+    try:
+        refuse_links(output_dir, [name])
+        return (output_dir / name).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _type_errors(output_dir: Path, lines: list[str]) -> list[str]:
+    """Place and number of each type error, put together anew.
+
+    tsc's text can quote any file that it read, and a file name can look like an error. So no
+    line is passed on, and a name only if the project has a file of that name that is no link."""
+    found = []
+    for match in filter(None, map(_TYPE_ERROR.match, lines)):
+        name, line, column, number = match.groups()
+        place = f"{name}({line},{column}): " if name and _is_own_file(output_dir, name) else ""
+        found.append(f"{place}error TS{number}")
+    if (more := len(found) - _MOST_TYPE_ERRORS) > 0:
+        found[_MOST_TYPE_ERRORS:] = [f"{more} more type errors"]
+    return found
+
+
+async def check_types(output_dir: Path, *, show_output: bool = False) -> tuple[bool, list[str]]:
     """Run tsc --noEmit to type-check the TypeScript source.
 
-    Returns (ok, error_lines).
+    Returns (ok, error_lines): all that tsc printed with `show_output`, else the place and number
+    of its type errors, and where to see the rest.
     """
     try:
         status, output, _ = await run_command(
-            ["npx", "tsc", "--noEmit"], output_dir, timeout=60.0, merge=True
+            ["npx", "tsc", "--noEmit", "--pretty", "false"], output_dir, timeout=60.0, merge=True
         )
     except TimeoutError:
         return False, ["tsc --noEmit timed out after 60 seconds"]
@@ -81,7 +115,11 @@ async def check_types(output_dir: Path) -> tuple[bool, list[str]]:
         return False, [f"Could not start tsc: {exc}"]
     if status == 0:
         return True, []
-    return False, [line for line in output.splitlines() if line.strip()]
+    lines = [line for line in output.splitlines() if line.strip()]
+    if show_output:
+        return False, lines
+    rest = without_output("npx tsc --noEmit", status, "mcpforge validate", output_dir)
+    return False, [*_type_errors(output_dir, lines), rest]
 
 
 async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:
@@ -103,7 +141,9 @@ async def run_tests_ts(output_dir: Path) -> tuple[bool, int, int, str]:
     return status == 0, tests_run, tests_failed_count, output
 
 
-async def validate_server_ts(output_dir: Path, *, skip_execution: bool = False) -> ValidationResult:
+async def validate_server_ts(
+    output_dir: Path, *, skip_execution: bool = False, show_output: bool = False
+) -> ValidationResult:
     """Orchestrate npm install → tsc → vitest, or record write-only generation."""
     if skip_execution:
         return TypeScriptWriteOnlyResult()
@@ -111,12 +151,12 @@ async def validate_server_ts(output_dir: Path, *, skip_execution: bool = False) 
     errors: list[str] = []
 
     # Step 1: npm install
-    install_error = await npm_install(output_dir)
+    install_error = await npm_install(output_dir, show_output=show_output)
     if install_error:
         return ValidationNotRunResult(errors=[install_error])
 
     # Step 2: Type check (covers both syntax and type errors)
-    type_ok, tsc_errors = await check_types(output_dir)
+    type_ok, tsc_errors = await check_types(output_dir, show_output=show_output)
     errors.extend(tsc_errors)
 
     if not type_ok:

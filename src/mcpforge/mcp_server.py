@@ -2,13 +2,14 @@
 
 import functools
 import os
+import re
 from collections.abc import Awaitable, Callable, Collection
 from pathlib import Path
 
 from mcpforge import __version__
 from mcpforge.api_client import DEFAULT_MODEL, AnthropicClient, ModelError
 from mcpforge.discovery import find_servers
-from mcpforge.doctor import run_doctor
+from mcpforge.doctor import NOT_FOUND, run_doctor
 from mcpforge.failure import check_tool_names
 from mcpforge.fastmcp4_names import refuse_fastmcp3
 from mcpforge.generator import generate_server, generate_server_multi
@@ -25,6 +26,7 @@ from mcpforge.profiles import (
     apply_generation_profiles,
 )
 from mcpforge.providers import DEFAULT_PROVIDER, create_provider_client
+from mcpforge.sandbox import RUFF_MISSING
 from mcpforge.template_hints import TEMPLATE_HINTS
 from mcpforge.test_generator import generate_tests
 from mcpforge.updater import update_server
@@ -82,6 +84,7 @@ mcp = FastMCP(
 )
 
 _DEFAULT_MODEL = DEFAULT_MODEL
+_VERSION = re.compile(r"(?:\w+ )?v?\d[\w.+-]*(?: \([\w .-]+\))?")
 
 
 def _resolve_workspace_path(raw_path: str, *, must_exist: bool = False) -> Path:
@@ -273,6 +276,7 @@ async def update(
     Returns a dict with keys: path, valid (bool), tests_run (int).
     """
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
+    refuse_links(out_dir)  # before anything of the project is read
     refuse_fastmcp3(out_dir)
     client = _get_client(model, provider)
     refuse_links(out_dir)
@@ -307,6 +311,8 @@ async def validate(server_path: str) -> dict:
     out_dir = _resolve_workspace_path(server_path, must_exist=True)
     try:
         typescript = entry_point(out_dir).suffix == ".ts"
+        if not typescript:
+            refuse_links(out_dir)  # ruff's findings quote server.py, for one
     except ValueError as exc:
         result = ValidationNotRunResult(errors=[str(exc)])
     else:
@@ -370,7 +376,14 @@ async def doctor(workspace_path: str = "") -> dict:
         workspace = _resolve_workspace_path(workspace_path, must_exist=True)
     else:
         workspace = Path(os.environ.get("MCPFORGE_WORKSPACE", ".")).resolve()
-    return run_doctor(workspace)
+    checks = run_doctor(workspace)
+    # What a program prints can quote a settings file of the folder this server runs in.
+    for command in checks["commands"]:
+        if not _VERSION.fullmatch(command["version"]):
+            command["version"] = ""
+        if command["detail"] not in ("", NOT_FOUND, RUFF_MISSING):
+            command["detail"] = "It could not be started, or failed. See `mcpforge doctor --json`."
+    return checks
 
 
 @mcp.tool

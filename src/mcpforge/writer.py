@@ -12,7 +12,7 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from mcpforge.failure import check_tool_names, effective_contracts, plan_declares_contracts
 from mcpforge.models import ServerPlan
-from mcpforge.utils import refuse_links
+from mcpforge.utils import refuse_linked_environment, refuse_links, refuse_links_above
 
 _JINJA_SYNTAX_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}")
 _PYTHON_TEMPLATES = (
@@ -147,6 +147,9 @@ def check_output_dir(
     else:
         check_tool_names(plan)
         names = ["server.py", "test_server.py", *(name for _template, name in _PYTHON_TEMPLATES)]
+        names += ["uv.lock", "uv.toml"]  # used by the `uv sync` that follows
+        refuse_links_above(output_dir)  # and that may read a workspace above
+        refuse_linked_environment(output_dir)
         if plan_declares_contracts(plan):
             names += ["failure_contracts.json", "failure_runtime.py"]
     refuse_links(output_dir, [*names, *extra])
