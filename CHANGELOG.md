@@ -9,15 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.0] - 2027-01-02
 
-A security release. An MCP client no longer receives what uv, npm, ruff or `tsc` print about files
-they read, and more commands stop at links.
+A security release. The MCP tools no longer pass on what uv, npm, ruff and `tsc` print when they
+fail, apart from ruff's findings in `server.py` and the place and number of type errors. More
+commands stop at links.
 
 **What can newly stop:**
 
 - `update`, `validate` and `generate --force` on a project with one of the links named below.
 - Every command that writes a Python server, so also a plain `generate`, `demo`, `init` and
   `generate --no-execute`, if a folder *above* the new one holds a project (a `pyproject.toml`)
-  whose `pyproject.toml`, `uv.lock`, `uv.toml` or `.venv` is a link, or holds a linked `uv.toml`.
+  whose `pyproject.toml`, `uv.lock`, `uv.toml` or `.venv` is a link, whose `.venv` is a file or
+  has a linked `bin`, `lib` or `site-packages`, or if it holds a linked `uv.toml`.
 
 The message names the link. Put a copy there, or for a shared environment set an absolute
 `UV_PROJECT_ENVIRONMENT`.
@@ -28,9 +30,12 @@ The message names the link. Put a copy there, or for a shared environment set an
   code of an install or check, instead of a failed program's output. uv quotes files such as
   `.python-version` and the `pyproject.toml` of a workspace member, and ruff, npm and `tsc` quote
   their settings. Where such a file was a link, the client received text from outside the project.
-  To see the output, run the command that the sentence names in your own terminal. What ruff finds
-  in `server.py`, and the type errors in a TypeScript project's own files, are returned as before.
-  For a linked file or one outside, `tsc`'s errors keep only the place and the error number.
+  To see the output, run the command that the sentence names in your own terminal.
+- Ruff's findings in `server.py` are returned as before, except that those of `TID`, `ICN` and
+  `I002` come without their text, which can be from the settings. Of a type error in a TypeScript
+  project the MCP tools return only the number, such as `error TS2322`, and for a file of the
+  project that is no link also the place; at most 50 of them. The message can quote any file that
+  the project imports.
 - `update`, `validate` and `generate --force` stop at a link in place of `pyproject.toml`, `uv.lock` or
   `uv.toml`, there and in a project above. `update` checks before it reads anything of the project.
   `validate` makes the same check, which includes `server.py` and `test_server.py`: on the command
@@ -45,6 +50,8 @@ The message names the link. Put a copy there, or for a shared environment set an
 
 - On the command line, also with `--json`, you still see everything these programs print. That can
   quote a linked file that isn't checked, such as `.python-version`.
+- The MCP tools `inspect` and `list_generated_servers` follow links. They return names from the
+  files, such as those of tools, environment variables and servers, but no values.
 - A package in `site-packages` that is itself a link is not noticed.
 - In a TypeScript project no link is checked before `npm install`.
 - A project's own code runs with your rights during `uv sync`, `npm install` and TypeScript checks,
