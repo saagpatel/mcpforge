@@ -335,7 +335,7 @@ async def _run_generate(
                 SpinnerColumn(), TextColumn("{task.description}"), console=console
             ) as progress:
                 task = progress.add_task("Validating TypeScript server...", total=None)
-                result = await validate_server_ts(output_path)
+                result = await validate_server_ts(output_path, show_output=True)
                 progress.remove_task(task)
 
         _display_results(plan, result, output_path, heal_attempted=False)
@@ -374,13 +374,15 @@ async def _run_generate(
             ) as progress:
                 task = progress.add_task("Installing dependencies (uv sync)...", total=None)
                 if not no_execute:
-                    sync_err = await uv_sync(output_path, plan=plan)
+                    sync_err = await uv_sync(output_path, plan=plan, show_output=True)
                     if sync_err:
                         result = ValidationNotRunResult(errors=[sync_err])
                     else:
-                        result = await validate_server(output_path, strict=strict)
+                        result = await validate_server(output_path, strict=strict, show_output=True)
                 else:
-                    result = await validate_server(output_path, skip_execution=True, strict=strict)
+                    result = await validate_server(
+                        output_path, skip_execution=True, strict=strict, show_output=True
+                    )
                 progress.remove_task(task)
 
             heal_attempted = False
@@ -404,7 +406,7 @@ async def _run_generate(
                         (output_path / "server.py").write_text(fixed, encoding="utf-8")
                         progress.update(task, description="Re-validating after self-heal...")
                         result = await validate_server(
-                            output_path, skip_execution=no_execute, strict=strict
+                            output_path, skip_execution=no_execute, strict=strict, show_output=True
                         )
                     progress.remove_task(task)
 
@@ -462,13 +464,15 @@ async def _run_generate(
         ) as progress:
             task = progress.add_task("Installing dependencies (uv sync)...", total=None)
             if not no_execute:
-                sync_err = await uv_sync(output_path, plan=plan)
+                sync_err = await uv_sync(output_path, plan=plan, show_output=True)
                 if sync_err:
                     result = ValidationNotRunResult(errors=[sync_err])
                 else:
-                    result = await validate_server(output_path, strict=strict)
+                    result = await validate_server(output_path, strict=strict, show_output=True)
             else:
-                result = await validate_server(output_path, skip_execution=True, strict=strict)
+                result = await validate_server(
+                    output_path, skip_execution=True, strict=strict, show_output=True
+                )
             progress.remove_task(task)
 
         # Stage 5: Self-heal (1 retry if invalid). Skip for the replay client —
@@ -494,7 +498,7 @@ async def _run_generate(
                     (output_path / "server.py").write_text(fixed, encoding="utf-8")
                     progress.update(task, description="Re-validating after self-heal...")
                     result = await validate_server(
-                        output_path, skip_execution=no_execute, strict=strict
+                        output_path, skip_execution=no_execute, strict=strict, show_output=True
                     )
                 progress.remove_task(task)
 
@@ -546,11 +550,11 @@ async def _run_update(
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-        sync_err = await sync_project(output_dir)
+        sync_err = await sync_project(output_dir, show_output=True)
         if sync_err:
             result = ValidationNotRunResult(errors=[sync_err])
         else:
-            result = await validate_server(output_dir)
+            result = await validate_server(output_dir, show_output=True)
         progress.remove_task(task)
 
     # Self-heal (1 retry if invalid)
@@ -567,7 +571,7 @@ async def _run_update(
                 refuse_links(output_dir)
                 (output_dir / "server.py").write_text(fixed, encoding="utf-8")
                 progress.update(task, description="Re-validating after self-heal...")
-                result = await validate_server(output_dir)
+                result = await validate_server(output_dir, show_output=True)
             progress.remove_task(task)
 
     # Reuse _display_results — build a minimal plan for display
@@ -597,13 +601,13 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
 
     if json_output:
         if typescript:
-            result = await validate_server_ts(output_dir)
+            result = await validate_server_ts(output_dir, show_output=True)
         else:
-            sync_err = await sync_project(output_dir)
+            sync_err = await sync_project(output_dir, show_output=True)
             result = (
                 ValidationNotRunResult(errors=[sync_err])
                 if sync_err
-                else await validate_server(output_dir)
+                else await validate_server(output_dir, show_output=True)
             )
         payload = {"path": str(output_dir.resolve()), **_validation_result_dict(result)}
         _print_json(payload)
@@ -614,14 +618,14 @@ async def _validate_command(path: str, json_output: bool = False) -> None:
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as progress:
         if typescript:
             task = progress.add_task("Validating TypeScript server...", total=None)
-            result = await validate_server_ts(output_dir)
+            result = await validate_server_ts(output_dir, show_output=True)
         else:
             task = progress.add_task("Installing dependencies (uv sync)...", total=None)
-            sync_err = await sync_project(output_dir)
+            sync_err = await sync_project(output_dir, show_output=True)
             if sync_err:
                 result = ValidationNotRunResult(errors=[sync_err])
             else:
-                result = await validate_server(output_dir)
+                result = await validate_server(output_dir, show_output=True)
         progress.remove_task(task)
 
     if isinstance(result, ValidationNotRunResult):

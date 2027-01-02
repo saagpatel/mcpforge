@@ -14,11 +14,13 @@ from mcpforge.api_client import DEFAULT_MODEL
 from mcpforge.providers import DEFAULT_PROVIDER, list_provider_capabilities
 from mcpforge.sandbox import RUFF_MISSING, ruff_command, ruff_env, ruff_is_missing
 
+NOT_FOUND = "not found"
+
 
 def _command_version(command: str, *args: str, env: dict[str, str] | None = None) -> dict[str, Any]:
     path = shutil.which(command)
     if not path:
-        return {"name": command, "ok": False, "path": "", "version": "", "detail": "not found"}
+        return {"name": command, "ok": False, "path": "", "version": "", "detail": NOT_FOUND}
     try:
         result = subprocess.run(
             [command, *args],

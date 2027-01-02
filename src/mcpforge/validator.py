@@ -33,8 +33,10 @@ from mcpforge.sandbox import (
     ruff_is_missing,
     run_command,
     sandboxed_command,
+    without_output,
 )
 from mcpforge.security import check_security
+from mcpforge.utils import refuse_links
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +60,11 @@ def check_syntax(code: str) -> tuple[bool, list[str]]:
         return False, [f"Python cannot parse the code: {type(e).__name__} {e}".rstrip()]
 
 
-def check_lint(file_path: Path) -> list[str]:
-    """Run ruff on a file and return lint error messages."""
+def check_lint(file_path: Path, *, show_output: bool = False) -> list[str]:
+    """Run ruff on a file and return lint error messages.
+
+    Findings are always returned. Anything else that ruff prints, such as a settings file it
+    cannot read, only with `show_output`."""
     # The project's settings choose the rules, but must not make ruff write anything.
     options = ["--no-cache", "--no-fix", "--no-fix-only", "--output-format=json"]
     try:
@@ -90,6 +95,9 @@ def check_lint(file_path: Path) -> list[str]:
         raw = ""  # ruff failed without a finding: its answer says nothing
     except (ValueError, KeyError, TypeError):
         pass
+    if not show_output:
+        folder = file_path.parent
+        return [without_output("ruff check", result.returncode, "mcpforge validate", folder)]
     message = raw.strip() or result.stderr.strip()
     return [message or f"ruff exited with status {result.returncode}"]
 
@@ -233,11 +241,14 @@ def _environment_variables(environment: Path) -> dict[str, str]:
 _OTHER_PROJECT = {"UV_PROJECT", "UV_WORKING_DIR", "UV_WORKING_DIRECTORY"}
 
 
-async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | None:
+async def uv_sync(
+    output_dir: Path, plan: ServerPlan | None = None, *, show_output: bool = False
+) -> str | None:
     """Run uv sync in the output directory to install dependencies.
 
     When a plan is provided, validates all external packages against the allowlist
     before running uv sync. Returns an error message string on failure or None on success.
+    What uv printed is in it only with `show_output`.
     """
     if plan is not None:
         pkg_err = check_packages(plan)
@@ -256,7 +267,10 @@ async def uv_sync(output_dir: Path, plan: ServerPlan | None = None) -> str | Non
     except OSError as exc:
         return f"Dependency installation failed: {exc}"
     if status != 0:
-        msg = stderr.strip() or f"uv sync exited with status {status}"
+        if show_output:
+            msg = stderr.strip() or f"uv sync exited with status {status}"
+        else:
+            msg = without_output("uv sync", status, "uv sync --directory", output_dir)
         logger.warning("uv sync failed in %s: %s", output_dir, msg)
         return f"Dependency installation failed: {msg}"
     return None
@@ -288,9 +302,17 @@ async def check_import(output_dir: Path, environment: Path) -> tuple[bool, str]:
 NO_PYTEST = "pytest is not installed in the project's environment, so its tests did not run"
 
 
-async def sync_project(output_dir: Path) -> str | None:
-    """uv_sync for a project; without a pyproject.toml there is nothing to install."""
-    return await uv_sync(output_dir) if _projects(output_dir.resolve()) else None
+async def sync_project(output_dir: Path, *, show_output: bool = False) -> str | None:
+    """uv_sync for a project; without a pyproject.toml there is nothing to install.
+
+    Stops at the links that `update` stops at, and says so like any other failure."""
+    if not _projects(output_dir.resolve()):
+        return None
+    try:
+        refuse_links(output_dir)
+    except ValueError as exc:
+        return str(exc)
+    return await uv_sync(output_dir, show_output=show_output)
 
 
 # Runs the pytest that is installed in the environment itself, not a pytest.py of the project or
@@ -434,11 +456,13 @@ async def validate_server(
     *,
     skip_execution: bool = False,
     strict: bool = False,
+    show_output: bool = False,
 ) -> ValidationResult:
     """Run all validation layers on a generated server directory.
 
     When skip_execution=True, only runs syntax check, security scan, and lint.
     When strict=True, lint errors halt validation (no import check or tests).
+    show_output is for the terminal: see check_lint.
     """
     server_py = output_dir / "server.py"
     if not server_py.is_file():
@@ -486,7 +510,7 @@ async def validate_server(
         )
 
     # Layer 2: Lint (continue to import even with lint errors, unless strict)
-    lint_errors = check_lint(server_py)
+    lint_errors = check_lint(server_py, show_output=show_output)
     errors.extend(lint_errors)
     # `errors` is for the user. Only `repair_errors` goes to the model provider.
     repair_errors = [*security_findings, *lint_for_repair(lint_errors)]

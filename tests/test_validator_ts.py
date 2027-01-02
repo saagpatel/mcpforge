@@ -80,7 +80,7 @@ class TestNpmInstall:
     async def test_nonzero_exit_returns_install_error(self, tmp_path):
         proc = _mock_process(stderr=b"package unavailable", returncode=1)
         with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
-            error = await npm_install(tmp_path)
+            error = await npm_install(tmp_path, show_output=True)
         assert error == "Dependency installation failed: package unavailable"
 
 
@@ -93,7 +93,7 @@ class TestCheckTypes:
 
         assert ok is True
         assert errors == []
-        assert mock_exec.call_args.args[0] == ["npx", "tsc", "--noEmit"]
+        assert mock_exec.call_args.args[0] == ["npx", "tsc", "--noEmit", "--pretty", "false"]
         assert mock_exec.call_args.kwargs["cwd"] == tmp_path.resolve()
 
     async def test_nonzero_return_parses_nonempty_output_lines(self, tmp_path):
@@ -106,7 +106,7 @@ class TestCheckTypes:
         )
 
         with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
-            ok, errors = await check_types(tmp_path)
+            ok, errors = await check_types(tmp_path, show_output=True)
 
         assert ok is False
         assert errors == [
@@ -197,6 +197,7 @@ class TestValidateServerTs:
         assert result.is_valid is False
 
     async def test_returns_early_when_type_check_fails(self, tmp_path):
+        (tmp_path / "server.ts").write_text("")
         npm_proc = _mock_process()
         tsc_proc = _mock_process(
             stdout=b"server.ts(1,1): error TS1005: ';' expected\n",
@@ -221,7 +222,7 @@ class TestValidateServerTs:
             patch("mcpforge.validator_ts.check_types", new=AsyncMock()) as mock_types,
             patch("mcpforge.validator_ts.run_tests_ts", new=AsyncMock()) as mock_tests,
         ):
-            result = await validate_server_ts(tmp_path)
+            result = await validate_server_ts(tmp_path, show_output=True)
         assert result.validation_mode == "not_run"
         assert result.tests_ok is False
         assert result.errors == ["Dependency installation failed: package unavailable"]

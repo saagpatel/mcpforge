@@ -59,6 +59,14 @@ def refuse_linked_environment(folder: Path) -> None:
                 "elsewhere. Remove it, or name a shared one with an absolute "
                 "UV_PROJECT_ENVIRONMENT."
             )
+    # Packages and programs are removed from these folders in it.
+    for inner in "bin Scripts [Ll]ib [Ll]ib/py* lib/py*/site-packages Lib/site-packages".split():
+        for found in path.glob(inner):
+            if found.is_symlink() or os.path.isjunction(found):
+                raise ValueError(
+                    f"{found} is a link, so `uv sync` could change an environment elsewhere. "
+                    f"Remove {path}; `uv sync` makes a new one."
+                )
 
 
 def refuse_links_above(project: Path) -> None:

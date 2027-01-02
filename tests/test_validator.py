@@ -173,7 +173,7 @@ class TestCheckLint:
             stderr="ignored when stdout exists",
         )
         with patch("mcpforge.validator.subprocess.run", return_value=completed):
-            result = check_lint(f)
+            result = check_lint(f, show_output=True)
         assert result == ["ruff emitted non-json output"]
 
     def test_malformed_json_falls_back_to_stderr(self, tmp_path):
@@ -186,7 +186,7 @@ class TestCheckLint:
             stderr="ruff crashed before json",
         )
         with patch("mcpforge.validator.subprocess.run", return_value=completed):
-            result = check_lint(f)
+            result = check_lint(f, show_output=True)
         assert result == ["ruff crashed before json"]
 
 
@@ -259,7 +259,7 @@ class TestUvSync:
     async def test_does_not_raise_on_failure(self, tmp_path):
         proc = FakeProcess(returncode=1, stderr=b"dependency solver failed")
         with patch("mcpforge.sandbox.Popen", side_effect=started(proc)):
-            result = await uv_sync(tmp_path)
+            result = await uv_sync(tmp_path, show_output=True)
         assert result == "Dependency installation failed: dependency solver failed"
 
     async def test_returns_none_on_success(self, tmp_path):

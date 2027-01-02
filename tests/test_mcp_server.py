@@ -594,7 +594,7 @@ class TestMcpServerTools:
         workspace = tmp_path / "workspace"
         workspace.mkdir()
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
-        payload = {"ok": True, "providers": {"anthropic": {"configured": False}}}
+        payload = {"ok": True, "commands": [], "providers": {"anthropic": {"configured": False}}}
         with patch("mcpforge.mcp_server.run_doctor", return_value=payload) as run_doctor:
             result = await doctor(str(workspace))
 
@@ -607,7 +607,9 @@ class TestMcpServerTools:
         from mcpforge.mcp_server import doctor
 
         monkeypatch.setenv("MCPFORGE_WORKSPACE", str(tmp_path))
-        with patch("mcpforge.mcp_server.run_doctor", return_value={"ok": True}) as run_doctor:
+        with patch(
+            "mcpforge.mcp_server.run_doctor", return_value={"ok": True, "commands": []}
+        ) as run_doctor:
             result = await doctor()
 
         run_doctor.assert_called_once_with(tmp_path.resolve())

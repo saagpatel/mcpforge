@@ -7,6 +7,7 @@ run generated code without sandboxing. Controlled by environment:
 
 import asyncio
 import os
+import shlex
 import signal
 import sys
 import tempfile
@@ -79,6 +80,19 @@ def _end(proc: Popen, own_group: bool) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         else:
             proc.kill()
+
+
+def without_output(command: str, status: int, see: str, folder: Path) -> str:
+    """The sentence in place of what a failed program printed.
+
+    uv, ruff, npm and others quote the files they read, and a link or a workspace can lead them to
+    any file. So their text is only for the person at the terminal: the functions that return it
+    have `show_output` for that, and it is off unless a caller asks for it."""
+    see = f"{see} {shlex.quote(str(folder))}"
+    return (
+        f"`{command}` failed with exit code {status}. Its output is left out here, because it can "
+        f"quote files from outside the project. To see it, run `{see}` in your own terminal."
+    )
 
 
 async def run_command(

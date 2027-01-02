@@ -111,7 +111,7 @@ def test_a_server_that_imports_reports_nothing(tmp_path):
 async def test_ruff_output_that_is_no_problem_in_server_py_stays_here(in_this_python):
     (in_this_python / "server.py").write_text("import json\nmcp = undefined\n")
     (in_this_python / "pyproject.toml").write_text("[tool.ruff]\nLintPass1 = 1\n")
-    result = await validate_server(in_this_python, skip_execution=True)
+    result = await validate_server(in_this_python, skip_execution=True, show_output=True)
     assert "LintPass1" in "".join(result.errors)
     assert result.repair_errors == []
     (in_this_python / "pyproject.toml").unlink()

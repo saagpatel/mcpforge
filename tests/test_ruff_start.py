@@ -157,7 +157,7 @@ def test_ruff_is_taken_from_beside_mcpforge_and_not_from_the_home_folder(
         "detail": sandbox.RUFF_MISSING,
     }
     _stand_in(bare, "beside")
-    assert check_lint(server) == ["beside"]
+    assert check_lint(server, show_output=True) == ["beside"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the user's programs are elsewhere there")
@@ -246,7 +246,7 @@ def test_ruff_writes_no_cache_and_a_silent_failure_is_reported(tmp_path: Path) -
     ):
         failed = subprocess.CompletedProcess([], status, stdout=output, stderr=error)
         with patch("mcpforge.validator.subprocess.run", return_value=failed):
-            assert check_lint(server) == [message]
+            assert check_lint(server, show_output=True) == [message]
 
 
 def test_ruff_starts_from_a_folder_with_a_path_separator_in_its_name(
