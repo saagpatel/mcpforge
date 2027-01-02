@@ -9,17 +9,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.0] - 2027-01-02
 
-`update` and `generate --force` can now stop where 0.5.0 went on: at links to files of uv and at a
-`.venv` that belongs to another folder.
+A security release. An MCP client no longer receives what uv, npm, ruff or `tsc` print about files
+they read, and more commands stop at links.
+
+**What can newly stop:**
+
+- `update`, `validate` and `generate --force` on a project with one of the links named below.
+- Every command that writes a Python server, so also a plain `generate`, `demo`, `init` and
+  `generate --no-execute`, if a folder *above* the new one holds a project (a `pyproject.toml`)
+  whose `pyproject.toml`, `uv.lock`, `uv.toml` or `.venv` is a link, or holds a linked `uv.toml`.
+
+The message names the link. Put a copy there, or for a shared environment set an absolute
+`UV_PROJECT_ENVIRONMENT`.
 
 ### Security
 
-- `update` and `generate --force` also stop at a link in place of `pyproject.toml`, `uv.lock` or `uv.toml`,
-  there and in a project above. `uv sync` quoted what such a link led to in its error, which an MCP
-  client then received. `update` now checks before it reads anything of the project.
-- They also stop at a `.venv` that is a link or a file naming another folder: `uv sync` changed
-  that environment, and could delete packages there. To use a shared environment, name it with an
-  absolute `UV_PROJECT_ENVIRONMENT`.
+- The MCP tools `generate`, `update`, `validate` and `doctor` return our own sentence, with the exit
+  code of an install or check, instead of a failed program's output. uv quotes files such as
+  `.python-version` and the `pyproject.toml` of a workspace member, and ruff, npm and `tsc` quote
+  their settings. Where such a file was a link, the client received text from outside the project.
+  To see the output, run the command that the sentence names in your own terminal. What ruff finds
+  in `server.py`, and the type errors in a TypeScript project's own files, are returned as before.
+  For a linked file or one outside, `tsc`'s errors keep only the place and the error number.
+- `update`, `validate` and `generate --force` stop at a link in place of `pyproject.toml`, `uv.lock` or
+  `uv.toml`, there and in a project above. `update` checks before it reads anything of the project.
+  `validate` makes the same check, which includes `server.py` and `test_server.py`: on the command
+  line before it runs `uv sync`, so not without a `pyproject.toml`; the MCP tool, which runs no
+  `uv sync`, for every Python project.
+- They also stop at a `.venv` that is a link or a file naming another folder, and at a real one whose
+  `bin`, `lib` or `site-packages` is a link: `uv sync` changed that other environment, and could
+  delete packages there. To use a shared environment, name it with an absolute
+  `UV_PROJECT_ENVIRONMENT`.
+
+**What this does not stop:**
+
+- On the command line, also with `--json`, you still see everything these programs print. That can
+  quote a linked file that isn't checked, such as `.python-version`.
+- A package in `site-packages` that is itself a link is not noticed.
+- In a TypeScript project no link is checked before `npm install`.
+- A project's own code runs with your rights during `uv sync`, `npm install` and TypeScript checks,
+  and can read files during validation. Review a project that isn't yours first.
+- Self-heal on the command line still sends the model provider the message of a failed import, as
+  the README describes.
 
 ### Changed
 
@@ -31,11 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `generate` now adds `readOnlyHint` to Python tools that only read: those your plan marks so, and
-  those whose name and HTTP method say so (`get_item`, `list_files`) while their code shows no
+- On the command line, `generate` now adds `readOnlyHint` to Python tools that only read: those
+  your plan marks so, and those whose name and HTTP method say so (`get_item`, `list_files`) while their code shows no
   write. The second is a guess, so check it. It sets only the label, not the retry permission. A
   "Label mismatch" line names each labelled tool whose code (or a helper in the same file) shows a
-  write that is recognised; the check is partial. The `init` template is labelled, too.
+  write that is recognised; the check is partial. The `init` template is labelled, too. The MCP
+  server's `generate` tool does not add the label yet.
 
 ## [0.5.0] - 2026-12-25
 
